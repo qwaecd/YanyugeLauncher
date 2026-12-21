@@ -145,7 +145,9 @@ public final class SettingsPage extends ScrollPane {
                     updatePaneList.getContent().add(disableAutoShowUpdateDialogPane);
                 }
 
-                rootPane.getChildren().addAll(ComponentList.createComponentListTitle(i18n("update")), updatePaneList);
+                if (xin.yanyuge.launcher.Distribution.RELEASE && !Metadata.HMCL_UPDATE_URL.isBlank()) {
+                    rootPane.getChildren().addAll(ComponentList.createComponentListTitle(i18n("update")), updatePaneList);
+                }
             }
 
             {

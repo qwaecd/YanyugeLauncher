@@ -33,6 +33,10 @@ jobs:
 
     steps:
     - uses: actions/checkout@v6
+    - uses: actions/setup-node@v6
+      with:
+        node-version: '22'
+        package-manager-cache: false
     - name: Set up JDK
       uses: actions/setup-java@v6
       with:
@@ -59,40 +63,40 @@ jobs:
       name: Upload test report
       uses: actions/upload-artifact@v7
       with:
-        name: HMCL-test-report-html-${{ env.SHORT_SHA }}-${{ env.ADDITIONAL_CLASSIFIER }}
+        name: YanyugeLauncher-test-report-html-${{ env.SHORT_SHA }}-${{ env.ADDITIONAL_CLASSIFIER }}
         path: "**/build/reports/tests/test/"
     - name: Upload JAR
       if: matrix.upload-artifacts
       uses: actions/upload-artifact@v7
       with:
-        name: HMCL-${{ env.SHORT_SHA }}-jar
-        path: HMCL/build/libs/HMCL-*.jar
+        name: YanyugeLauncher-${{ env.SHORT_SHA }}-jar
+        path: HMCL/build/libs/YanyugeLauncher-*.jar
         archive: false
     - name: Upload EXE
       if: matrix.upload-artifacts
       uses: actions/upload-artifact@v7
       with:
-        name: HMCL-${{ env.SHORT_SHA }}-exe
-        path: HMCL/build/libs/HMCL-*.exe
+        name: YanyugeLauncher-${{ env.SHORT_SHA }}-exe
+        path: HMCL/build/libs/YanyugeLauncher-*.exe
         archive: false
     - name: Upload SH
       if: matrix.upload-artifacts
       uses: actions/upload-artifact@v7
       with:
-        name: HMCL-${{ env.SHORT_SHA }}-sh
-        path: HMCL/build/libs/HMCL-*.sh
+        name: YanyugeLauncher-${{ env.SHORT_SHA }}-sh
+        path: HMCL/build/libs/YanyugeLauncher-*.sh
         archive: false
     - name: Upload DEB
       if: matrix.upload-artifacts
       uses: actions/upload-artifact@v7
       with:
-        name: HMCL-${{ env.SHORT_SHA }}-deb
-        path: HMCL/build/libs/HMCL-*.deb
+        name: YanyugeLauncher-${{ env.SHORT_SHA }}-deb
+        path: HMCL/build/libs/YanyugeLauncher-*.deb
         archive: false
     - name: Upload RPM
       if: matrix.upload-artifacts
       uses: actions/upload-artifact@v7
       with:
-        name: HMCL-${{ env.SHORT_SHA }}-rpm
-        path: HMCL/build/libs/HMCL-*.rpm
+        name: YanyugeLauncher-${{ env.SHORT_SHA }}-rpm
+        path: HMCL/build/libs/YanyugeLauncher-*.rpm
         archive: false

@@ -1,0 +1,31 @@
+# 发行配置与构建
+
+编辑 [distribution.properties](distribution.properties) 管理程序名、仓库、应用标识及开发版本。
+同步 HMCL 时将 upstreamCommit 与[基准清单](../docs/yanyuge/upstream-changes.md)一并更新。
+应用图标来自[原始 SVG](../HMCL/src/main/resources/yanyuge/yanyuge-mark.svg)。[图标工具](tools/windows-branding/README.md)在打包前替换 Windows 外壳图标。
+
+## 开发与 CI
+
+使用 JDK 17+、Git 和 Node.js 22（含 npm），在仓库根目录运行下列 PowerShell 命令。
+
+```powershell
+.\gradlew.bat :HMCL:test --tests xin.yanyuge.launcher.DistributionTest
+.\gradlew.bat :HMCL:makeExecutables
+```
+
+在 `HMCL/build/libs` 查找 JAR、EXE、SH 及校验文件。默认版本为 `0.1.0-dev.<短提交>`，
+CI 使用 `0.1.0-ci.<短提交>`。工作区改动不会改变提交号。两者都不签名，不自动升级。
+保留上游微软、离线、外置账号入口。微软登录需自有 `MICROSOFT_AUTH_ID`。
+该 ID 与 `CURSEFORGE_API_KEY` 会打包到客户端，使用前确认分发权限。
+
+## 受控发行
+
+1. 在受保护的发布环境保管 RSA PKCS#8 DER 私钥。只将对应的 X.509 DER 公钥保存到
+   `HMCL/src/main/resources/yanyuge/public.der`，将其小写 SHA-256 填入 `publicKeySha256`。
+   审核公钥和指纹后再纳入版本控制。目前未配置生产密钥，正式构建应失败。
+2. 在独立干净检出中核对团队授权的 `vX.Y.Z` 标签及提交，配置环境变量
+   `YANYUGE_SIGNATURE_KEY` 指向仓库外的私钥路径。勿将密钥交给 GitHub Actions。
+3. 仅在获准发行后运行 `.\gradlew.bat --no-daemon --no-build-cache -PyanyugeRelease=vX.Y.Z :HMCL:makeExecutables`，
+   替换示例标签。要求非 CI 环境且标签指向 HEAD。签名后由独立 JVM 调用客户端验签，再生成外壳。
+4. 正式分发以 EXE 和 JAR 为主，先完成[发布](../docs/yanyuge/release.md)和[许可](../docs/yanyuge/licensing.md)检查。
+   JAR 内部签名不含 Windows Authenticode。此任务不推送、不上传、不切换更新元数据。

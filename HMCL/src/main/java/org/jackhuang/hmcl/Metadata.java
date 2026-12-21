@@ -9,6 +9,7 @@ import org.jackhuang.hmcl.util.platform.OperatingSystem;
 import org.jackhuang.hmcl.util.platform.SystemInfo;
 import org.jackhuang.hmcl.util.platform.SystemUtils;
 import org.jetbrains.annotations.Nullable;
+import xin.yanyuge.launcher.Distribution;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,12 +22,15 @@ public final class Metadata {
     private Metadata() {
     }
 
-    public static final String NAME = "HMCL";
-    public static final String FULL_NAME = "Hello Minecraft! Launcher";
-    public static final String VERSION = System.getProperty("hmcl.version.override", JarUtils.getAttribute("hmcl.version", "@develop@"));
+    /// Identifier passed to Minecraft.
+    public static final String NAME = JarUtils.getAttribute("yanyuge.name", "YanyugeLauncher");
+    /// English product name for platform integration.
+    public static final String FULL_NAME = JarUtils.getAttribute("yanyuge.displayName", "Yanyuge Launcher");
+    /// Packaged distribution version.
+    public static final String VERSION = JarUtils.getAttribute("hmcl.version", "@develop@");
 
     /// Explicit Application User Model ID used for Windows taskbar grouping and pinning.
-    public static final String WINDOWS_APP_USER_MODEL_ID = "org.jackhuang.hmcl";
+    public static final String WINDOWS_APP_USER_MODEL_ID = JarUtils.getAttribute("yanyuge.appId", "xin.yanyuge.launcher");
 
     public static final String TITLE = NAME + " " + VERSION;
 
@@ -36,14 +40,20 @@ public final class Metadata {
     public static final int MINIMUM_SUPPORTED_JAVA_VERSION = 17;
     public static final int RECOMMENDED_JAVA_VERSION = 21;
 
-    public static final String PUBLISH_URL = "https://hmcl.huangyuhui.net";
-    public static final String REPOSITORY_URL = "https://github.com/HMCL-dev/HMCL";
-    public static final String HMCL_UPDATE_URL = System.getProperty("hmcl.update_source.override", PUBLISH_URL + "/api/update_link");
-    public static final String MANUAL_UPDATE_URL = "https://github.com/HMCL-dev/HMCL/releases";
+    /// Distribution project page.
+    public static final String PUBLISH_URL = Distribution.REPOSITORY;
+    /// Source repository of this distribution.
+    public static final String REPOSITORY_URL = Distribution.REPOSITORY;
+    /// Empty until a team endpoint is available.
+    public static final String HMCL_UPDATE_URL = Distribution.UPDATE_URL;
+    /// Manual downloads never point at upstream releases.
+    public static final String MANUAL_UPDATE_URL = REPOSITORY_URL + "/releases";
 
     public static final String DOCS_URL = "https://docs.hmcl.net";
-    public static final String CONTACT_URL = DOCS_URL + "/help.html";
-    public static final String CHANGELOG_URL = DOCS_URL + "/changelog/";
+    /// Issue tracker for this distribution.
+    public static final String CONTACT_URL = REPOSITORY_URL + "/issues";
+    /// Team release notes.
+    public static final String CHANGELOG_URL = MANUAL_UPDATE_URL + "/";
     public static final String EULA_URL = DOCS_URL + "/eula/hmcl.html";
     public static final String GROUPS_URL = "https://www.bilibili.com/opus/905435541874409529";
 

@@ -92,7 +92,12 @@ public final class UpdateChecker {
                 version.contains("SNAPSHOT"); // eg. 3.5.SNAPSHOT
     }
 
+    /// Only check the configured team stable channel for release builds.
     public static void requestCheckUpdate(UpdateChannel channel, boolean preview) {
+        if (Metadata.HMCL_UPDATE_URL.isBlank() || !xin.yanyuge.launcher.Distribution.RELEASE
+                || channel != UpdateChannel.STABLE || preview) {
+            return;
+        }
         Platform.runLater(() -> {
             if (isCheckingUpdate() || error.get() instanceof SelfVerificationException)
                 return;

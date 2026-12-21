@@ -21,6 +21,7 @@ import javafx.stage.*;
 import javafx.util.Duration;
 import org.jackhuang.hmcl.Launcher;
 import org.jackhuang.hmcl.Metadata;
+import xin.yanyuge.launcher.Distribution;
 import org.jackhuang.hmcl.game.GameInstanceID;
 import org.jackhuang.hmcl.game.HMCLGameRepository;
 import org.jackhuang.hmcl.game.LauncherHelper;
@@ -97,30 +98,17 @@ public final class Controllers {
 
     /// Returns the shared launcher-title property.
     ///
-    /// For official builds, first access checks integrity, asynchronously if no result is cached.
-    /// Failed verification changes the title to indicate a modified build; asynchronous results
-    /// are applied on the JavaFX application thread.
+    /// Verify team releases off the JavaFX thread before displaying a trusted title.
     public static ReadOnlyStringProperty launcherTitleProperty() {
         if (launcherTitle == null) {
-            launcherTitle = new SimpleStringProperty(Controllers.class, "launcherTitle", Metadata.OFFICIAL_BUILD
-                    ? i18n("launcher.title", Metadata.VERSION)
-                    : i18n("launcher.title.unofficial", Metadata.VERSION));
-            if (Metadata.OFFICIAL_BUILD) {
-                @Nullable Boolean selfVerified = IntegrityChecker.getSelfVerified();
-                if (selfVerified != null) {
-                    if (!selfVerified) {
-                        launcherTitle.set(i18n("launcher.title.modified", Metadata.VERSION));
-                    }
-                } else {
-                    Schedulers.io().execute(() -> {
-                        if (!IntegrityChecker.isSelfVerified()) {
-                            FXUtils.runInFX(() -> {
-                                //noinspection DataFlowIssue
-                                launcherTitle.set(i18n("launcher.title.modified", Metadata.VERSION));
-                            });
-                        }
-                    });
-                }
+            @Nullable Boolean verifiedAtStart = IntegrityChecker.getSelfVerified();
+            launcherTitle = new SimpleStringProperty(Controllers.class, "launcherTitle",
+                    Distribution.title(Metadata.VERSION, verifiedAtStart));
+            if (Distribution.RELEASE && verifiedAtStart == null) {
+                Schedulers.io().execute(() -> {
+                    boolean verified = Distribution.trusted();
+                    FXUtils.runInFX(() -> launcherTitle.set(Distribution.title(Metadata.VERSION, verified)));
+                });
             }
         }
 

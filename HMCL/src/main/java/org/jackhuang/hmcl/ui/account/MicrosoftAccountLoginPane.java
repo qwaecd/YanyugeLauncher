@@ -31,7 +31,7 @@ import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.WeakListenerHolder;
 import org.jackhuang.hmcl.ui.construct.*;
-import org.jackhuang.hmcl.upgrade.IntegrityChecker;
+import xin.yanyuge.launcher.Distribution;
 import org.jackhuang.hmcl.util.QrCodeUtils;
 import org.jackhuang.hmcl.util.StringUtils;
 import org.jetbrains.annotations.Nullable;
@@ -128,15 +128,15 @@ public class MicrosoftAccountLoginPane extends JFXDialogLayout implements Dialog
         StackPane warningPane = new StackPane();
         rootContainer.getChildren().add(warningPane);
 
-        if (!IntegrityChecker.isOfficial()) {
+        if (!Distribution.trusted()) {
             var unofficialHintPane = new HintPane(MessageDialogPane.MessageType.WARNING);
-            unofficialHintPane.setSegment(i18n("unofficial.hint"));
+            unofficialHintPane.setSegment(Distribution.warning());
             warningPane.getChildren().setAll(unofficialHintPane);
         }
 
         if (Accounts.OAUTH_CALLBACK.getClientId().isEmpty()) {
             HintPane snapshotHint = new HintPane(MessageDialogPane.MessageType.ERROR);
-            snapshotHint.setSegment(i18n("account.methods.microsoft.snapshot"));
+            snapshotHint.setSegment(Distribution.missingClientId());
             warningPane.getChildren().setAll(snapshotHint);
             btnLogin.setDisable(true);
             loginButtonSpinner.setLoading(false);

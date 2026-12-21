@@ -28,6 +28,9 @@ hmcl-mod-update-list-*
 # IANA Language Subtag Registry
 language-subtag-registry
 
+# Local scratch files and manual tests
+/temp/
+
 # gradle build
 /build/
 /HMCL/build/

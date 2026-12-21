@@ -1,7 +1,6 @@
 import org.jackhuang.hmcl.gradle.addon.FormatJsonFile
 import org.jackhuang.hmcl.gradle.addon.UpdateAddonProjectInfos
-import org.jackhuang.hmcl.gradle.ci.GitHubActionUtils
-import org.jackhuang.hmcl.gradle.ci.JenkinsUtils
+import org.jackhuang.hmcl.gradle.utils.OfficialBuildVerifier
 import org.jackhuang.hmcl.gradle.download.DownloadDependencyFile
 import org.jackhuang.hmcl.gradle.l10n.*
 import org.jackhuang.hmcl.gradle.pack.CreateDeb
@@ -13,7 +12,6 @@ import org.jackhuang.hmcl.gradle.utils.ArtifactUtils.resolveArtifactFile
 import org.jackhuang.hmcl.gradle.utils.ArtifactUtils.attachSignature
 import org.jackhuang.hmcl.gradle.utils.ArtifactUtils.createChecksum
 import org.jackhuang.hmcl.gradle.utils.PropertiesUtils
-import org.jackhuang.hmcl.gradle.utils.OfficialBuildValueSource
 import java.util.zip.ZipFile
 
 plugins {
@@ -23,33 +21,41 @@ plugins {
 val projectConfig = PropertiesUtils.load(providers.fileContents(rootProject.layout.projectDirectory.file("config/project.properties")))
 val minimumJavaVersion = projectConfig.getProperty("minimumJavaVersion").toInt()
 
-val isOfficial = JenkinsUtils.IS_ON_CI || GitHubActionUtils.IS_ON_OFFICIAL_REPO
+val distribution = PropertiesUtils.load(providers.fileContents(rootProject.layout.projectDirectory.file("yanyuge/distribution.properties")))
+val releaseTag = providers.gradleProperty("yanyugeRelease").orNull
+val ci = providers.environmentVariable("CI").orNull == "true"
+val versionType = if (releaseTag != null) "stable" else "dev"
+val buildType = if (releaseTag != null) "release" else if (ci) "ci" else "development"
+val signingKey = providers.environmentVariable("YANYUGE_SIGNATURE_KEY")
+val teamKey = layout.projectDirectory.file("src/main/resources/yanyuge/public.der")
+val commit = providers.exec {
+    commandLine("git", "rev-parse", "--verify", "HEAD")
+    isIgnoreExitValue = true
+}.standardOutput.asText.get().trim().ifBlank { "unknown" }
 
-val versionType = providers.environmentVariable("VERSION_TYPE").getOrElse(if (isOfficial) "nightly" else "unofficial")
-val versionRoot = providers.environmentVariable("VERSION_ROOT").getOrElse(projectConfig.getProperty("versionRoot") ?: "3")
+base.archivesName.set(distribution.getProperty("distribution.name"))
+version = if (releaseTag != null) {
+    require(!ci && !providers.environmentVariable("GITHUB_ACTIONS").isPresent) { "CI builds must remain unsigned" }
+    require(releaseTag.matches(Regex("""v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"""))) { "Expected vX.Y.Z" }
+    val tagCommit = providers.exec {
+        commandLine("git", "rev-parse", "--verify", "refs/tags/$releaseTag^{commit}")
+    }.standardOutput.asText.get().trim()
+    require(commit == tagCommit) { "Release tag must match HEAD" }
+    require(providers.exec {
+        commandLine("git", "status", "--porcelain", "--untracked-files=normal")
+    }.standardOutput.asText.get().isBlank()) { "Release requires a clean checkout" }
+    require(OfficialBuildVerifier.isOfficialBuild(teamKey.asFile.toPath(), signingKey.orNull,
+        distribution.getProperty("publicKeySha256"))) { "Missing or mismatched Yanyuge signing credentials" }
+    releaseTag.removePrefix("v")
+} else {
+    val suffix = if (ci) "ci" else "dev"
+    distribution.getProperty("developmentVersion") + "-$suffix." + commit.take(8)
+}
 
 val microsoftAuthId = providers.environmentVariable("MICROSOFT_AUTH_ID").getOrElse("")
 val curseForgeApiKey = providers.environmentVariable("CURSEFORGE_API_KEY").getOrElse("")
 
 val launcherExe = providers.environmentVariable("HMCL_LAUNCHER_EXE").getOrElse("")
-
-val buildNumber = providers.environmentVariable("BUILD_NUMBER").orNull?.toInt()
-if (buildNumber != null) {
-    version = if (JenkinsUtils.IS_ON_CI && versionType == "dev") {
-        "$versionRoot.0.$buildNumber"
-    } else {
-        "$versionRoot.$buildNumber"
-    }
-} else {
-    val shortCommit = providers.environmentVariable("GITHUB_SHA").orNull?.lowercase()?.substring(0, 7)
-    version = if (shortCommit.isNullOrBlank()) {
-        "$versionRoot.SNAPSHOT"
-    } else if (isOfficial) {
-        "$versionRoot.dev-$shortCommit"
-    } else {
-        "$versionRoot.unofficial-$shortCommit"
-    }
-}
 
 val embedResources = configurations.register("embedResources")
 
@@ -143,22 +149,18 @@ val createPropertiesFile = tasks.register<WriteProperties>("createPropertiesFile
     property("hmcl.version", project.version.toString())
     property("hmcl.java.version.minimum", minimumJavaVersion)
     property("hmcl.add-opens", addOpens.joinToString(" "))
-    providers.environmentVariable("GITHUB_SHA").orNull?.let { property("hmcl.version.hash", it) }
+    property("hmcl.version.hash", commit)
+    property("yanyuge.build", buildType)
+    property("yanyuge.upstream", distribution.getProperty("upstreamCommit"))
+    for (key in listOf("name", "displayName", "appId", "repository")) {
+        property("yanyuge.$key", distribution.getProperty("distribution.$key"))
+    }
     property("hmcl.version.type", versionType)
     property("hmcl.microsoft.auth.id", microsoftAuthId)
     property("hmcl.curseforge.apikey", curseForgeApiKey)
     property("hmcl.authlib-injector.version", authlibInjectorVersion)
     property("hmcl.lwjgl-unsafe-agent.version", libs.lwjgl.unsafe.agent.get().version!!)
-    property("hmcl.official", providers.of(OfficialBuildValueSource::class) {
-        parameters.publicKeyFile.set(layout.projectDirectory.file("src/main/resources/assets/hmcl_signature_publickey.der"))
-        parameters.privateKeyLocation.set(providers.environmentVariable("HMCL_SIGNATURE_KEY"))
-        // Pin the official public key independently of the replaceable resource file.
-        // Under HMCL’s license agreement, you **MUST** change the software name or the version number in
-        // a reasonable way to distinguish it from the original version.
-        // You may modify this hash if and only if you have changed the software name or version number
-        // in accordance with the license requirements.
-        parameters.expectedSha256.set("36aadcfde8626b9d4c7a74facb3fdfda47e703c205a673fbe6a56b1d419f8b8e")
-    })
+    property("hmcl.official", "false")
 }
 
 tasks.jar {
@@ -168,7 +170,14 @@ tasks.jar {
 
 val jarProvider : Provider<File> = tasks.jar.map { it.archiveFile.get().asFile }
 
+// Verify the signed archive in a fresh JVM using the client verifier.
+interface ReleaseServices {
+    @get:javax.inject.Inject
+    val exec: ExecOperations
+}
+
 tasks.shadowJar {
+    val services = objects.newInstance<ReleaseServices>()
     dependsOn(createPropertiesFile)
 
     archiveClassifier.set(null as String?)
@@ -202,20 +211,73 @@ tasks.shadowJar {
     )
 
     val jarFileProvider = jarProvider
-    val keyLocationProvider = providers.environmentVariable("HMCL_SIGNATURE_KEY")
+    val release = releaseTag != null
+    val keyLocationProvider = signingKey
+    if (release) {
+        outputs.upToDateWhen { false }
+        outputs.doNotCacheIf("Signed distribution") { true }
+    }
 
     doLast {
-        val keyLocation = keyLocationProvider.orNull
-        if (keyLocation != null) {
-            attachSignature(jarFileProvider.get(), keyLocation)
-        } else {
-            logger.warn("Missing signature key")
+        if (release) {
+            val archive = jarFileProvider.get()
+            attachSignature(archive, keyLocationProvider.get())
+            services.exec.javaexec {
+                classpath(archive)
+                mainClass.set("xin.yanyuge.launcher.VerifyRelease")
+            }
         }
         createChecksum(jarFileProvider.get())
     }
 }
 
+// Replace the icon before packaging so the updater also receives the branded stub.
+val brandingTools = rootProject.layout.projectDirectory.dir("yanyuge/tools/windows-branding")
+val brandedFiles = layout.buildDirectory.dir("generated/yanyuge")
+val windowsIcon = brandedFiles.map { it.file("yanyuge.ico") }
+val windowIcons = brandedFiles.map { it.dir("icons") }
+val brandedLauncher = brandedFiles.map { it.file("HMCLauncher.exe") }
+val originalLauncher = if (launcherExe.isBlank()) {
+    downloadLauncher.flatMap { it.outputFile }
+} else {
+    layout.file(providers.provider { file(launcherExe) })
+}
+
+val installBrandingTools = tasks.register<Exec>("installBrandingTools") {
+    workingDir(brandingTools)
+    inputs.files(brandingTools.file("package.json"), brandingTools.file("package-lock.json"))
+    inputs.property("platform", System.getProperty("os.name") + System.getProperty("os.arch"))
+    outputs.dir(brandingTools.dir("node_modules"))
+    if (System.getProperty("os.name").startsWith("Windows")) {
+        commandLine("cmd.exe", "/d", "/c", "npm.cmd")
+    } else {
+        commandLine("npm")
+    }
+    args("ci", "--ignore-scripts", "--no-audit", "--no-fund")
+}
+
+val generateYanyugeIcon = tasks.register<Exec>("generateYanyugeIcon") {
+    dependsOn(installBrandingTools)
+    val svg = layout.projectDirectory.file("src/main/resources/yanyuge/yanyuge-mark.svg")
+    val script = brandingTools.file("generate-icon.mjs")
+    inputs.files(svg, script, brandingTools.file("package-lock.json"))
+    outputs.file(windowsIcon)
+    outputs.dir(windowIcons)
+    commandLine("node", script.asFile, svg.asFile, windowsIcon.get().asFile, windowIcons.get().asFile)
+}
+
+val brandWindowsLauncher = tasks.register<Exec>("brandWindowsLauncher") {
+    dependsOn(generateYanyugeIcon)
+    val script = brandingTools.file("patch-launcher.mjs")
+    inputs.files(originalLauncher, windowsIcon, script, brandingTools.file("package-lock.json"))
+    outputs.file(brandedLauncher)
+    commandLine("node", script.asFile, originalLauncher.get().asFile,
+        windowsIcon.get().asFile, brandedLauncher.get().asFile)
+}
+
 tasks.processResources {
+    dependsOn(brandWindowsLauncher)
+    from(windowIcons) { into("yanyuge/icons") }
     dependsOn(upsideDownTranslate)
     dependsOn(createLocaleNamesResourceBundle)
     dependsOn(createLanguageList)
@@ -225,14 +287,7 @@ tasks.processResources {
         from(createPropertiesFile.flatMap { it.destinationFile })
         from(downloadAuthlibInjector.flatMap { it.outputFile })
         from(embedResources)
-        val launcher = if (launcherExe.isBlank()) {
-            downloadLauncher.flatMap { it.outputFile }
-        } else {
-            file(launcherExe).also {
-                require(it.isFile) { "HMCL_LAUNCHER_EXE is not a file: $it" }
-            }
-        }
-        from(launcher) { rename { "HMCLauncher.exe" } }
+        from(brandedLauncher)
     }
 
     into("assets/lang") {

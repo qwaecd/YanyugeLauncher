@@ -49,17 +49,9 @@ public final class UpdateHandler {
      * @return whether to exit
      */
     public static boolean processArguments(String[] args) {
-        breakForceUpdateFeature();
-
-        if (isNestedApplication()) {
-            // updated from old versions
-            try {
-                performMigration();
-            } catch (IOException e) {
-                LOG.warning("Failed to perform migration", e);
-                SwingUtils.showErrorDialog(i18n("fatal.apply_update_failure", Metadata.MANUAL_UPDATE_URL) + "\n" + StringUtils.getStackTrace(e));
-            }
-            return true;
+        // Never migrate or remove upstream files in the shared HMCL directory.
+        if (!xin.yanyuge.launcher.Distribution.RELEASE || Metadata.HMCL_UPDATE_URL.isBlank()) {
+            return args.length > 0 && "--apply-to".equals(args[0]);
         }
 
         if (args.length == 2 && args[0].equals("--apply-to")) {
@@ -77,11 +69,6 @@ public final class UpdateHandler {
             return true;
         }
 
-        if (isFirstLaunchAfterUpgrade()) {
-            SwingUtils.showInfoDialog(i18n("fatal.migration_requires_manual_reboot"));
-            return true;
-        }
-
         return false;
     }
 
@@ -89,6 +76,9 @@ public final class UpdateHandler {
     /// Must be invoked on the JavaFX thread; a successful handoff exits this launcher process.
     public static void updateFrom(RemoteVersion version) {
         checkFxUserThread();
+        if (Metadata.HMCL_UPDATE_URL.isBlank() || !xin.yanyuge.launcher.Distribution.RELEASE) {
+            return;
+        }
 
         if (SystemInfo.CURRENT_OS == OperatingSystem.WINDOWS && !SystemInfo.SYSTEM_VERSION.isAtLeast(OSVersion.WINDOWS_7)) {
             Controllers.dialog(i18n("fatal.apply_update_need_win7", Metadata.PUBLISH_URL), i18n("message.error"), MessageType.ERROR);
@@ -98,7 +88,7 @@ public final class UpdateHandler {
         Controllers.dialog(new UpgradeDialog(version, () -> {
             Path downloaded;
             try {
-                downloaded = Files.createTempFile("hmcl-update-", ".jar");
+                downloaded = Files.createTempFile("yanyuge-update-", ".jar");
             } catch (IOException e) {
                 LOG.warning("Failed to create temp file", e);
                 return;
@@ -227,7 +217,7 @@ public final class UpdateHandler {
 
     private static Optional<Path> tryRename(Path path, String newVersion) {
         String filename = path.getFileName().toString();
-        Matcher matcher = Pattern.compile("^(?<prefix>[hH][mM][cC][lL][.-])(?<version>\\d+(?:\\.\\d+)*)(?<suffix>\\.[^.]+)$").matcher(filename);
+        Matcher matcher = Pattern.compile("^(?<prefix>YanyugeLauncher-)(?<version>\\d+(?:\\.\\d+)*)(?<suffix>\\.[^.]+)$").matcher(filename);
         if (matcher.find()) {
             String newFilename = matcher.group("prefix") + newVersion + matcher.group("suffix");
             if (!newFilename.equals(filename)) {

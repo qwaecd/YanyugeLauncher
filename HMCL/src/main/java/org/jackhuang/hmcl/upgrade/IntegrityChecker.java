@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.upgrade;
 
-import org.jackhuang.hmcl.Metadata;
 import org.jackhuang.hmcl.util.DigestUtils;
 import org.jackhuang.hmcl.util.Lang;
 import org.jackhuang.hmcl.util.io.IOUtils;
@@ -31,10 +30,12 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 public final class IntegrityChecker {
     private IntegrityChecker() {}
 
-    public static final boolean DISABLE_SELF_INTEGRITY_CHECK = "true".equals(System.getProperty("hmcl.self_integrity_check.disable"));
+    /// The distribution never skips verification, including during update handoff.
+    public static final boolean DISABLE_SELF_INTEGRITY_CHECK = false;
 
     private static final String SIGNATURE_FILE = "META-INF/hmcl_signature";
-    private static final String PUBLIC_KEY_FILE = "assets/hmcl_signature_publickey.der";
+    /// Team trust anchor. Never fall back to the HMCL upstream key.
+    private static final String PUBLIC_KEY_FILE = "yanyuge/public.der";
 
     private static PublicKey getPublicKey() throws IOException {
         try (InputStream in = IntegrityChecker.class.getResourceAsStream("/" + PUBLIC_KEY_FILE)) {
@@ -132,7 +133,8 @@ public final class IntegrityChecker {
         }
     }
 
+    /// A downstream build never represents an official HMCL release.
     public static boolean isOfficial() {
-        return isSelfVerified() || (Metadata.GITHUB_SHA != null && Metadata.BUILD_CHANNEL.equals("nightly"));
+        return false;
     }
 }

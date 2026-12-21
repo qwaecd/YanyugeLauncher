@@ -855,16 +855,9 @@ public final class FXUtils {
         return new AllListener(childSelectedCount).subscriptions;
     }
 
+    /// Uses the distribution mark for all JavaFX stages.
     public static void setIcon(Stage stage) {
-        String icon;
-        if (SystemInfo.CURRENT_OS == OperatingSystem.WINDOWS) {
-            icon = "/assets/img/icon.png";
-        } else if (SystemInfo.CURRENT_OS == OperatingSystem.MACOS) {
-            icon = "/assets/img/icon-mac.png";
-        } else {
-            icon = "/assets/img/icon@4x.png";
-        }
-        stage.getIcons().add(newBuiltinImage(icon));
+        stage.getIcons().setAll(xin.yanyuge.launcher.LauncherIcon.windowIcons());
     }
 
     @Contract("null -> false")
