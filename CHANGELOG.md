@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- [整合包发布 CLI P1](tools/pack-publisher/README.md) 支持单 JAR 创建和只读校验配置、展示脱敏结果、查询离线字段规范及输出 JSON。尚不支持扫描或发布。
+
 - 整理[整合包发布 CLI 设计与验收计划](docs/yanyuge/server-pack/publisher-cli.md)，明确独立构建、平台来源、自托管及本地目录和 COS 发布边界。完成 [CLI P0](tools/pack-publisher/README.md) 的 Java 17 独立构建、Wrapper 和四模块依赖配置，尚无可执行发布命令。
 
 - 2026-12-24 将完整 GPL 许可、HMCL 附加条款和下游修改说明随启动器打包，保留依赖自带的许可文件。

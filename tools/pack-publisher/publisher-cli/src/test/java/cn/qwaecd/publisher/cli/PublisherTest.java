@@ -1,0 +1,239 @@
+package cn.qwaecd.publisher.cli;
+
+import org.jetbrains.annotations.NotNullByDefault;
+import org.jetbrains.annotations.Unmodifiable;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.jupiter.api.Assertions.*;
+
+/// 每例使用独立项目，避免依赖机器配置、凭据或网络。
+@NotNullByDefault
+class PublisherTest {
+    /// 临时项目根目录。
+    @TempDir
+    Path dir;
+
+    /// 用实际 init 建立模板。
+    private Path template() {
+        Path file = dir.resolve("中文.toml");
+        invoke(0, "init", "--config", file.toString());
+        return file;
+    }
+
+    /// 验证 stdout 只有一个 JSON 文档，错误与进程返回码一致。
+    private JsonObject invoke(int exit, String @Unmodifiable ... args) {
+        StringWriter stdout = new StringWriter();
+        StringWriter stderr = new StringWriter();
+        var cli = new Publisher(new PrintWriter(stdout, true), new PrintWriter(stderr, true));
+        List<String> command = new ArrayList<>(List.of(args));
+        command.add("--json");
+        assertEquals(exit, cli.run(command.toArray(String[]::new)), stderr::toString);
+        assertFalse((stdout.toString() + stderr).contains("PRIVATE_SENTINEL"));
+        assertEquals(1, stdout.toString().lines().count());
+        JsonObject result = JsonParser.parseString(stdout.toString()).getAsJsonObject();
+        assertEquals(1, result.get("schemaVersion").getAsInt());
+        assertEquals(exit, result.get("exitCode").getAsInt());
+        assertEquals(exit == 0, result.get("success").getAsBoolean());
+        assertTrue(result.get("durationMs").getAsLong() >= 0);
+        if (exit != 0) {
+            assertTrue(result.get("data").isJsonNull());
+            var error = result.getAsJsonArray("errors").get(0).getAsJsonObject();
+            assertFalse(error.get("retryable").getAsBoolean());
+            assertTrue(stderr.toString().contains(error.get("code").getAsString()));
+        }
+        return result;
+    }
+
+    /// 模板通过严格模式，覆盖仅对本次展示生效，不写入项目。
+    @Test
+    void templateAndOverrides() throws IOException {
+        Path file = template();
+        String original = Files.readString(file);
+        invoke(3, "init", "--config", file.toString());
+        invoke(0, "--config", file.toString(), "config", "validate", "--strict");
+        JsonObject config = invoke(0, "config", "show", "--config", file.toString(), "--debug",
+                "--version", "预览", "--input", "客户端", "--output", "产物", "--target", "staging",
+                "--changelog-file", "变更.md").getAsJsonObject("data");
+        assertEquals("预览", config.getAsJsonObject("pack").get("version").getAsString());
+        assertEquals("变更.md", config.getAsJsonObject("pack").get("changelog_file").getAsString());
+        assertEquals("客户端", config.getAsJsonObject("input").get("root").getAsString());
+        assertEquals("产物", config.getAsJsonObject("output").get("directory").getAsString());
+        assertEquals(4, config.getAsJsonObject("upload").get("concurrency").getAsInt());
+        assertEquals("***", config.getAsJsonObject("signing").get("private_key_env").getAsString());
+        assertEquals(original, Files.readString(file));
+        try (var files = Files.list(dir)) {
+            assertEquals(List.of(file), files.toList());
+        }
+    }
+
+    /// 字段文档与校验表保持一致，不为必填项虚构默认值。
+    @Test
+    void schemaAndHelp() {
+        var schema = invoke(0, "docs", "config-schema").getAsJsonObject("data");
+        assertEquals(1, schema.get("configVersion").getAsInt());
+        var fields = schema.getAsJsonArray("fields");
+        assertEquals(Field.ALL.size(), fields.size());
+        for (int i = 0; i < fields.size(); i++) {
+            Field expected = Field.ALL.get(i);
+            var field = fields.get(i).getAsJsonObject();
+            assertEquals(expected.path(), field.get("path").getAsString());
+            assertEquals(expected.fallback() != null, field.has("default"));
+            assertFalse(field.get("description").getAsString().isBlank());
+        }
+        assertTrue(invoke(0, "docs", "--all").toString().contains("操作指南"));
+        assertTrue(invoke(0, "config", "show", "--help").toString().contains("脱敏配置"));
+        invoke(2, "docs", "../publisher.toml");
+        invoke(2, "config");
+        invoke(2, "config", "validate", "--config");
+        invoke(2, "--PRIVATE_SENTINEL");
+        invoke(2, "init", "--quiet", "--verbose");
+    }
+
+    /// 类型、枚举、路径、来源与互斥约束。
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            config_version = 1 | config_version = 2
+            config_version = 1 | config_version = true
+            neoforge | unknown
+            revision = "auto" | revision = 0
+            required = [] | required = ["example_optional"]
+            policy = "managed" | kind = "mod"
+            include = ["mods", "config", "kubejs"] | include = []
+            include = ["mods", "config", "kubejs"] | include = ["../escape"]
+            strategy = "all" | strategy = "unknown"
+            "modrinth", "curseforge" | "modrinth", "modrinth"
+            https://packs.example.com/main/ | https://packs.example.com/main/?PRIVATE_SENTINEL
+            https://packs.example.com/main/ | http://127.0.0.1:8080/main/
+            targets.staging | targets.".."
+            prefix = "main/" | prefix = "../../"
+            type = "local" | type = "http"
+            storage = "local" | storage = "missing"
+            private_key_env | private_key_unknown
+            trusted_public_keys | private_key_file
+            """)
+    void invalidConfiguration(String from, String to) throws IOException {
+        Path file = template();
+        String source = Files.readString(file);
+        assertTrue(source.contains(from));
+        Files.writeString(file, source.replace(from, to));
+        invoke(3, "config", "show", "--debug", "--config", file.toString());
+    }
+
+    /// 同一文档尽量报告多个位置，语法失败不回显输入。
+    @Test
+    void diagnostics() throws IOException {
+        Path file = template();
+        Files.writeString(file, "config_version = 1\nunknown = 'PRIVATE_SENTINEL'\n[game]\nloader = 1");
+        String result = invoke(3, "config", "validate", "--config", file.toString()).toString();
+        assertTrue(result.contains("game.loader") && result.contains("pack.id") && result.contains("第 2 行"));
+        Files.writeString(file, "invalid = PRIVATE_SENTINEL");
+        invoke(3, "config", "validate", "--config", file.toString(), "--debug");
+    }
+
+    /// 共享连接相对于声明文件解析，同名时拒绝覆盖。
+    @Test
+    void sharedStorage() throws IOException {
+        Path file = template();
+        String source = Files.readString(file).replace("[publish]", "[publish]\nstorage_config = 'shared/store.toml'");
+        Path shared = Files.createDirectory(dir.resolve("shared")).resolve("store.toml");
+        Files.writeString(shared, source.substring(source.indexOf("[storage.local]")));
+        Files.writeString(file, source);
+        invoke(3, "config", "validate", "--config", file.toString());
+        Files.writeString(file, source.substring(0, source.indexOf("[storage.local]")));
+        assertEquals("shared/staging", invoke(0, "config", "show", "--config", file.toString())
+                .getAsJsonObject("data").getAsJsonObject("storage").getAsJsonObject("local").get("root").getAsString());
+    }
+
+    /// 严格模式仅升级配置警告，无需读取真实平台密钥。
+    @Test
+    void strictAndDevelopment() throws IOException {
+        Path file = template();
+        Files.writeString(file, "development = true\n" + Files.readString(file)
+                .replace("https://packs.example.com", "http://127.0.0.1:8080")
+                .replace("api_key_env =", "# api_key_env ="));
+        assertEquals(1, invoke(0, "config", "validate", "--config", file.toString()).getAsJsonArray("warnings").size());
+        invoke(3, "config", "validate", "--strict", "--config", file.toString());
+    }
+
+    /// 校验帮助不能误报业务成功。
+    @Test
+    void validateHelp() {
+        var buffer = new StringWriter();
+        var cli = new Publisher(new PrintWriter(buffer), new PrintWriter(new StringWriter()));
+        assertEquals(0, cli.run("config", "validate", "--help"));
+        assertTrue(buffer.toString().contains("用法：publisher config validate"));
+    }
+
+    /// COS 只检查引用类型与必需字段，不访问真实凭据或 SDK。
+    @Test
+    void cos() throws IOException {
+        Path file = template();
+        String source = Files.readString(file) + """
+                [storage.cloud]
+                type = "cos"
+                region = "example"
+                bucket = "example"
+                [storage.cloud.credentials]
+                secret_id_env = "PRIVATE_SENTINEL"
+                secret_key_env = "PRIVATE_SENTINEL"
+                [targets.production]
+                storage = "cloud"
+                public_url = "https://example.org/main/"
+                """;
+        Files.writeString(file, source);
+        var data = invoke(0, "config", "show", "--config", file.toString(), "--target", "production")
+                .getAsJsonObject("data");
+        assertEquals("production", data.getAsJsonObject("publish").get("target").getAsString());
+        Files.writeString(file, source.replace("secret_key_env =", "# secret_key_env ="));
+        invoke(3, "config", "validate", "--config", file.toString());
+    }
+
+    /// 仅复制发行 JAR，实际启动 Java 17，保留打开的 stdin 检查非交互行为。
+    @Test
+    void standalone() throws Exception {
+        Path cwd = Files.createDirectory(dir.resolve("独立工程"));
+        Files.copy(Path.of(System.getProperty("publisher.jar")), cwd.resolve("publisher.jar"));
+        assertTrue(launch(cwd).contains("docs agent-guide"));
+        assertTrue(launch(cwd, "--version").contains(System.getProperty("publisher.version")));
+        assertTrue(launch(cwd, "docs", "agent-guide").contains("操作指南"));
+        launch(cwd, "init");
+        JsonObject result = JsonParser.parseString(launch(cwd, "config", "validate", "--json")).getAsJsonObject();
+        assertTrue(result.get("success").getAsBoolean());
+        assertFalse(Files.exists(cwd.resolve(".publisher")));
+    }
+
+    /// 子进程输出分流到临时文件以免阻塞。
+    private String launch(Path cwd, String @Unmodifiable ... args) throws Exception {
+        var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-jar", "publisher.jar"));
+        command.addAll(List.of(args));
+        Path out = dir.resolve("out");
+        Path err = dir.resolve("err");
+        Process child = new ProcessBuilder(command).directory(cwd.toFile())
+                .redirectOutput(out.toFile()).redirectError(err.toFile()).start();
+        try {
+            assertTrue(child.waitFor(15, TimeUnit.SECONDS));
+            assertEquals(0, child.exitValue(), Files.readString(err));
+            assertEquals("", Files.readString(err));
+            return Files.readString(out, UTF_8);
+        } finally {
+            child.destroyForcibly();
+        }
+    }
+}

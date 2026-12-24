@@ -2,7 +2,7 @@
 
 [维护索引](../README.md) · [玩家端进度](README.md) · [清单 v1](manifest-v1.md) · [签名协议](security.md) · [上线与回退](deployment.md)
 
-**CLI P0 已完成。** [独立工程](../../../tools/pack-publisher/README.md)已通过 Java 17 四模块构建验证。玩家端 v1 已实现。下列文档中的发布命令、配置及业务流程仍为设计约定，尚无可运行的发布 JAR。P1 未开始，详见[实施计划与验收记录](publisher/implementation-plan.md)。
+**CLI P1 已完成。** [独立工程](../../../tools/pack-publisher/README.md)可构建 Java 17 可执行 JAR，提供中文帮助、版本、init、config validate/show 和离线 docs。玩家端 v1 已实现。扫描、构建整合包、签名和发布仍为设计约定。P2 未开始，详见[实施计划与验收记录](publisher/implementation-plan.md)。
 
 ## 从输入到发布
 

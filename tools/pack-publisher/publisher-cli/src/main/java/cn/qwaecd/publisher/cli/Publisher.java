@@ -1,0 +1,250 @@
+package cn.qwaecd.publisher.cli;
+
+import org.jetbrains.annotations.NotNullByDefault;
+import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.Unmodifiable;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
+import picocli.CommandLine;
+import picocli.CommandLine.Model.CommandSpec;
+import picocli.CommandLine.Model.OptionSpec;
+import picocli.CommandLine.Model.PositionalParamSpec;
+
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.StringJoiner;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+/// 非交互命令入口。每次执行独立创建解析器与输出上下文。
+@NotNullByDefault
+public final class Publisher {
+    /// 业务结果保留失败时的空 data。
+    private static final Gson JSON = new GsonBuilder().serializeNulls().disableHtmlEscaping().create();
+
+    /// 人类可读的配置及字段说明。
+    private static final Gson PRETTY = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+
+    /// 可在配置命令临时覆盖的字段。
+    private static final @Unmodifiable Map<String, String> OPTIONS = Map.of(
+            "--version", "pack.version", "--target", "publish.target", "--input", "input.root",
+            "--output", "output.directory", "--changelog-file", "pack.changelog_file");
+
+    /// 离线主题白名单，禁止按输入任意读取类路径。
+    private static final @Unmodifiable List<String> TOPICS = List.of(
+            "agent-guide", "commands/init", "commands/config", "config-schema", "json");
+
+    /// 计时起点。
+    private final long start = System.nanoTime();
+
+    /// 正常输出。
+    private final PrintWriter out;
+
+    /// 诊断输出。
+    private final PrintWriter err;
+
+    /// 命令名仅来自已识别的命令。
+    private String command = "publisher";
+
+    /// 参数解析失败时仍可请求机器输出。
+    private boolean json;
+
+    /// 汇总本次配置警告。
+    private final List<String> warnings = new ArrayList<>();
+
+    /// 构造可重定向的命令会话。
+    Publisher(PrintWriter out, PrintWriter err) {
+        this.out = out;
+        this.err = err;
+    }
+
+    /// 使用 UTF-8 并将退出码交给调用进程。
+    public static void main(String @Unmodifiable [] args) {
+        var cli = new Publisher(new PrintWriter(System.out, true, UTF_8), new PrintWriter(System.err, true, UTF_8));
+        System.exit(cli.run(args));
+    }
+
+    /// 公共选项允许放在命令路径任意层级。
+    private static CommandSpec spec(String name, String description) {
+        CommandSpec spec = CommandSpec.create().name(name);
+        spec.usageMessage().description(description).synopsisHeading("用法：")
+                .commandListHeading("命令：%n").optionListHeading("选项：%n")
+                .parameterListHeading("参数：%n").synopsisSubcommandLabel("命令")
+                .abbreviateSynopsis(true);
+        spec.addOption(OptionSpec.builder("--help", "-h").usageHelp(true).description("显示帮助").build());
+        spec.addOption(OptionSpec.builder("--json").description("输出单个 JSON 文档").build());
+        spec.addOption(OptionSpec.builder("--strict").description("将业务警告升级为失败").build());
+        spec.addOption(OptionSpec.builder("--quiet").description("隐藏普通进度").build());
+        spec.addOption(OptionSpec.builder("--verbose").description("显示操作过程").build());
+        spec.addOption(OptionSpec.builder("--debug").description("增加脱敏诊断").build());
+        spec.addOption(OptionSpec.builder("--no-color").description("关闭颜色").build());
+        spec.addOption(OptionSpec.builder("--config").type(String.class).paramLabel("<文件>")
+                .description("项目配置，默认 publisher.toml").build());
+        return spec;
+    }
+
+    /// 根版本与配置覆盖版本分属不同命令。
+    private static CommandLine parser() {
+        CommandSpec root = spec("publisher", "整合包发布工具。离线操作指南见 docs agent-guide。");
+        root.addOption(OptionSpec.builder("--version").description("显示工具版本").build());
+        root.addSubcommand("init", spec("init", "创建项目模板，不覆盖已有文件"));
+        CommandSpec config = spec("config", "只读检查项目配置");
+        for (String name : List.of("validate", "show")) {
+            CommandSpec leaf = spec(name, name.equals("show") ? "展示合并后的脱敏配置" : "校验 TOML 和配置规则");
+            OPTIONS.forEach((option, key) -> leaf.addOption(OptionSpec.builder(option).type(String.class)
+                    .paramLabel("<值>").description("临时覆盖 " + key).build()));
+            config.addSubcommand(name, leaf);
+        }
+        root.addSubcommand("config", config);
+        CommandSpec docs = spec("docs", "查看内置中文文档");
+        docs.addOption(OptionSpec.builder("--all").description("输出全部主题").build());
+        docs.addPositional(PositionalParamSpec.builder().index("0").arity("0..1").type(String.class)
+                .paramLabel("<主题>").description("例如 agent-guide").build());
+        root.addSubcommand("docs", docs);
+        return new CommandLine(root).setExpandAtFiles(false).setTrimQuotes(false);
+    }
+
+    /// 收集跨层级选项，拒绝重复声明和未指定值。
+    int run(String @Unmodifiable ... args) {
+        json = Arrays.asList(args).contains("--json");
+        try {
+            CommandLine cli = parser();
+            var parsed = cli.parseArgs(args);
+            Map<String, String> flags = new HashMap<>();
+            while (true) {
+                for (OptionSpec option : parsed.matchedOptions()) {
+                    String name = option.longestName();
+                    String value = option.getValue().toString();
+                    if (value.isBlank() || flags.putIfAbsent(name, value) != null)
+                        return invalid();
+                }
+                if (!parsed.hasSubcommand())
+                    break;
+                parsed = parsed.subcommand();
+                command = parsed.commandSpec().qualifiedName().substring("publisher ".length());
+            }
+            if (flags.containsKey("--quiet") && flags.containsKey("--verbose"))
+                return invalid();
+            if (args.length == 0 || flags.containsKey("--help"))
+                return success(parsed.commandSpec().commandLine().getUsageMessage(CommandLine.Help.Ansi.OFF)
+                        .replace("[OPTIONS]", "[选项]").stripTrailing());
+            if (flags.containsKey("--debug"))
+                err.println("调试：命令 " + command + "，已启用输出脱敏");
+            if (command.equals("publisher")) {
+                if (!flags.containsKey("--version"))
+                    return invalid();
+                return success("publisher " + Objects.requireNonNullElse(
+                        Publisher.class.getPackage().getImplementationVersion(), "dev"));
+            }
+            if (cli.getParseResult().hasMatchedOption("--version"))
+                return invalid();
+            if (command.equals("docs"))
+                return docs(parsed.matchedPositionalValue(0, ""), flags.containsKey("--all"));
+            if (command.equals("config"))
+                return invalid();
+            Path file = Path.of(flags.getOrDefault("--config", "publisher.toml")).toAbsolutePath().normalize();
+            if (flags.containsKey("--verbose"))
+                err.println(command.equals("init") ? "创建配置模板" : "检查配置与存储引用");
+            if (command.equals("init")) {
+                Files.writeString(file, resource("publisher.toml"), UTF_8, StandardOpenOption.CREATE_NEW);
+                return success("已创建项目配置模板");
+            }
+            Map<String, String> overrides = new HashMap<>();
+            OPTIONS.forEach((option, path) -> {
+                if (flags.containsKey(option))
+                    overrides.put(path, flags.get(option));
+            });
+            Configuration config = new Configuration();
+            JsonObject result = config.load(file, overrides);
+            warnings.addAll(config.warnings);
+            if (flags.containsKey("--strict") && !warnings.isEmpty())
+                config.errors.add("严格模式不允许上述警告");
+            if (!config.errors.isEmpty())
+                return finish(3, "CONFIG_INVALID", null, config.errors);
+            return success(command.equals("config show") ? result : Map.of("valid", true));
+        } catch (CommandLine.ParameterException | InvalidPathException e) {
+            return invalid();
+        } catch (FileAlreadyExistsException e) {
+            return finish(3, "CONFIG_EXISTS", null, List.of("配置已存在，拒绝覆盖"));
+        } catch (IOException | SecurityException e) {
+            return finish(3, "CONFIG_WRITE_FAILED", null, List.of("无法写入配置，请检查目录与权限"));
+        } catch (RuntimeException e) {
+            return finish(1, "INTERNAL_ERROR", null, List.of("工具内部错误"));
+        }
+    }
+
+    /// 仅加载随 JAR 发行的固定资源。
+    private static String resource(String path) {
+        try (var stream = Objects.requireNonNull(Publisher.class.getResourceAsStream("/" + path))) {
+            return new String(stream.readAllBytes(), UTF_8);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /// 字段规范从解析器导出，省略无默认值的 default 键。
+    private static JsonObject schema() {
+        return PRETTY.toJsonTree(Map.of("configVersion", 1, "fields", Field.ALL)).getAsJsonObject();
+    }
+
+    /// 支持索引、单主题及完整离线文本。
+    private int docs(String topic, boolean all) {
+        if (all && !topic.isEmpty() || !topic.isEmpty() && !TOPICS.contains(topic))
+            return invalid();
+        if (topic.equals("config-schema"))
+            return success(schema());
+        if (!all && topic.isEmpty())
+            return success("文档目录\n" + String.join("\n", TOPICS));
+        StringJoiner text = new StringJoiner("\n");
+        for (String key : all ? TOPICS : List.of(topic))
+            text.add(key.equals("config-schema") ? PRETTY.toJson(schema()) : resource("docs/" + key + ".md"));
+        return success(text.toString().stripTrailing());
+    }
+
+    /// 不回显未识别的参数及值。
+    private int invalid() {
+        return finish(2, "INVALID_ARGUMENT", null, List.of("参数缺失、冲突或无法识别，请使用 --help"));
+    }
+
+    /// 无错误结果。
+    private int success(Object data) {
+        return finish(0, "OK", data, List.of());
+    }
+
+    /// 所有正常和失败路径统一输出，诊断不会混入 stdout。
+    private int finish(int exit, String code, @Nullable Object data, List<String> messages) {
+        warnings.forEach(w -> err.println("警告：" + w));
+        messages.forEach(m -> err.println(code + "：" + m));
+        if (json) {
+            JsonObject result = new JsonObject();
+            result.addProperty("schemaVersion", 1);
+            result.addProperty("command", command);
+            result.addProperty("success", exit == 0);
+            result.addProperty("status", exit == 0 ? "SUCCESS" : "FAILED");
+            result.addProperty("exitCode", exit);
+            result.addProperty("durationMs", (System.nanoTime() - start) / 1_000_000);
+            result.add("data", JSON.toJsonTree(data));
+            result.add("warnings", JSON.toJsonTree(warnings));
+            result.add("errors", JSON.toJsonTree(messages.stream()
+                    .map(m -> Map.of("code", code, "message", m, "retryable", false)).toList()));
+            out.println(JSON.toJson(result));
+        } else if (data != null) {
+            out.println(command.equals("config validate") && data instanceof Map<?, ?> ? "配置校验通过" :
+                    data instanceof String text ? text : PRETTY.toJson(data));
+        }
+        return exit;
+    }
+}

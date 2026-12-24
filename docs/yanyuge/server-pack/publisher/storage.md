@@ -10,7 +10,7 @@
 - `cos` 使用腾讯云官方 Java SDK、HTTPS、指定地域与 Bucket，可配置对象前缀及独立 CDN 公开地址。通过环境变量提供长期密钥或已取得的临时凭据和 Session Token。继承 Bucket 权限，不主动设置 ACL、申请凭据、建桶、修改权限或配置 CDN。
 - Q69–Q71 最终移除 HTTP 上传协议、认证及配置。公开读取和清单 `http` 来源不受影响。
 
-拟议 COS 配置片段，与[项目配置](configuration.md)中的 `storage.local` 可并存。
+P1 可校验以下 COS 配置片段（尚未接入 SDK），与[项目配置](configuration.md)中的 `storage.local` 可并存。
 
 ~~~toml
 [storage.cos]

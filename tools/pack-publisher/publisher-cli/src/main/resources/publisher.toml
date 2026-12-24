@@ -1,0 +1,63 @@
+# 示例项目。相对路径基于本文件目录，发布前替换示例值。
+config_version = 1
+
+[pack]
+id = "example"
+name = "示例整合包"
+version = "1.0.0"
+revision = "auto"
+
+[game]
+minecraft = "1.21.1"
+loader = "neoforge"
+loader_version = "21.1.233"
+
+# 仅包含已确认可以分发的相对路径。
+[input]
+root = "./client"
+include = ["mods", "config", "kubejs"]
+exclude = ["mods/*.disabled", "**/*.bak"]
+
+[mods]
+directories = ["mods"]
+default_required = true
+optional = ["example_optional"]
+required = []
+
+[[rules]]
+match = "config/example.toml"
+policy = "managed"
+
+[sources]
+providers = ["modrinth", "curseforge"]
+strategy = "all"
+force_local = ["mods/internal/**"]
+
+[sources.modrinth]
+enabled = true
+
+[sources.curseforge]
+enabled = true
+api_key_env = "CURSEFORGE_API_KEY"
+
+[output]
+directory = "./dist"
+
+# 只填写环境变量名和可信公钥路径，不要写入私钥内容。
+[signing]
+private_key_env = "PACK_PRIVATE_KEY_PATH"
+trusted_public_keys = ["./keys/public-key.pem"]
+
+[publish]
+target = "staging"
+
+# 公开订阅地址必须以 / 结尾。storage 仅验证存储端。
+[targets.staging]
+storage = "local"
+prefix = "main/"
+public_url = "https://packs.example.com/main/"
+verification = "storage"
+
+[storage.local]
+type = "local"
+root = "./staging"

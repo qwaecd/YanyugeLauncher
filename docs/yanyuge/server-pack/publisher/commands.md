@@ -4,7 +4,9 @@
 
 ## 命令契约（Q18–Q21、Q53、Q65、Q88、Q100）
 
-以下是待实现的 `java -jar pack-publisher-0.1.0.jar <命令>` 接口。无参数显示中文帮助，支持根及子命令 `--help`、根 `--version`。不弹窗、不读控制台输入，参数缺失或歧义明确失败。每项外部写入须由对应命令显式触发。
+P1 已实现根帮助和版本、`init`、`config validate`、`config show` 及 `docs`。内置主题包括 `agent-guide`、`commands/init`、`commands/config`、`config-schema` 和 `json`。当前使用退出码 0–3，JSON 的 status 为 SUCCESS 或 FAILED。其余命令、发布相关错误与完整操作指南按后续阶段实施。
+
+以下是 MVP 的 `java -jar pack-publisher-0.1.0.jar <命令>` 接口。无参数显示中文帮助，支持根及子命令 `--help`、根 `--version`。不弹窗、不读控制台输入，参数缺失或歧义明确失败。每项外部写入须由对应命令显式触发。
 
 | 命令 | 行为与边界 |
 |---|---|
