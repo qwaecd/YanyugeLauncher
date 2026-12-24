@@ -1,0 +1,30 @@
+# 工程与依赖方向
+
+[发布工具索引](../publisher-cli.md) · [实施计划](implementation-plan.md) · [仓库架构](../../architecture.md)
+
+## 定位与工程边界（Q1–Q2、Q6–Q10、Q17）
+
+`tools/pack-publisher/` 是同仓库的通用 Minecraft 整合包发布工具，首期只写 Yanyuge Server Pack v1。工程名 `pack-publisher`，Gradle group 为 `cn.qwaecd`，根包 `cn.qwaecd.publisher`，逻辑命令名 `publisher`。服务器名称、包 ID、域名和凭据由项目提供。
+
+选择实用版 MVP。支持从扫描到版本历史、来源缓存、完整构建、签名、校验、增量上传和恢复。Q69–Q71 最终将 HTTP 上传移出范围。只提供非交互 CLI，不提供菜单、GUI 或一键构建并发布命令。暂不实现远端历史管理、一键回退、自动清理旧对象或动态插件。
+
+独立 Gradle Kotlin DSL 工程自带 Wrapper、settings 和版本管理，不注册到 HMCL 根工程。Java 17 编译及运行基线，遵守 [AGENTS.md](../../../../AGENTS.md)。正式代码和工具自身测试均不依赖 HMCL、HMCLCore、JavaFX 或启动器实例。玩家端通过文件协议消费产物。只发行包含运行依赖和中文文档的单个可执行 Fat JAR，不提供 ZIP、TAR、EXE、捆绑 JRE 或启动器内置副本。
+
+| 模块 | 依赖方向与职责 |
+|---|---|
+| `publisher-core` | 无其他工程模块依赖。定义业务模型、接口、扫描与策略、构建、签名、校验、版本及发布编排 |
+| `publisher-source` | 依赖 core。Modrinth、CurseForge 查询和响应适配 |
+| `publisher-storage` | 依赖 core。本地目录、COS SDK 适配和存储工厂 |
+| `publisher-cli` | 依赖以上三个模块。Picocli 入口、项目配置解析、依赖组装、输出、退出码与内置文档 |
+
+使用 Tomlj 解析 TOML，Gson 处理 JSON，JDK HttpClient 访问 HTTP 服务，NIO 与 ZipFile 读取文件，MessageDigest 计算摘要，JDK Ed25519 签名。COS 使用腾讯云官方 Java SDK。测试用 JUnit 5，注解用 JetBrains Annotations。由独立构建管理兼容版本。
+
+## 核心服务（Q11–Q12）
+
+扫描、构建、验证、发布各自接受请求对象并返回结果对象，通过监听器传递进度。核心不读取 `publisher.toml`、解析命令行、打印控制台、依赖中文提示文本或调用 `System.exit`。CLI 将输入转换为业务请求，未来其他入口可直接复用服务。
+
+核心声明 Mod 元数据读取、来源解析、文件策略、清单写入与签名、存储及发布编排接口。构造器注入实现，由工厂显式注册，配置选择。新增实现需重新编译，不扫描外部插件 JAR。存储与平台之间无直接依赖。核心不引用 Picocli、平台响应模型或 COS SDK。
+
+## 来源与发行许可（Q123）
+
+参考 HMCL 的公开协议、识别和查询行为，优先独立实现。确需复用源码时保留版权、许可与来源，遵守仓库适用条款，不另行声明独立许可证。合并发行 JAR 时保留所需第三方许可及声明。CLI 的软件许可与[输入文件的分发责任](sources.md)分别处理。

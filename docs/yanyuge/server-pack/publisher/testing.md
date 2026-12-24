@@ -1,0 +1,37 @@
+# 测试与验收矩阵
+
+[发布工具索引](../publisher-cli.md) · [实施阶段](implementation-plan.md) · [玩家端验收记录](../testing.md)
+
+**以下是预定验收条件，尚未执行。** 默认 `test` 不访问外网，不依赖真实实例、生产凭据、真实 Mod 或云服务。JUnit 5 使用临时目录、合成文件、临时独立密钥和本地回环服务。以关键规则、异常及恢复路径为准，不设覆盖率百分比门槛。
+
+## 模块测试（Q101–Q104）
+
+| 模块 | 必测内容 |
+|---|---|
+| core | 包含排除、链接、路径冲突、受保护数据和工作目录。动态生成五种格式的 JAR，覆盖多 ID、冲突、重复、嵌套、禁用、损坏 ZIP、缺元数据与读失败。断言降级、策略、摘要、缓存失效及构建失败保留旧产物 |
+| source | 本地模拟 Modrinth SHA-1、同版多文件、CurseForge 指纹、无直链、错误摘要或长度、404/429/500、超时及无效 JSON。验证单平台、双命中、缺 Key、强制本地、过期、刷新、离线和逐文件回退 |
+| storage | 共用存储契约、实际临时目录、模拟 COS SDK 请求参数、对象元数据、流式及分块上传、条件能力、错误重试和权限失败。使用等长错误内容验证完整校验 |
+| cli | 参数、严格 TOML、模板和字段模式一致性、非交互、脱敏、中文帮助、结构化输出、stdout/stderr 分离、退出码、只读无副作用、严格模式 |
+
+真实平台和 COS 联调通过单独 Gradle 任务显式启动。COS 使用授权测试凭据和隔离测试前缀，核对上传、读取、元数据和完整性。真实整合包单独人工联调，不提交样本、账号、密钥或带令牌日志。未执行的联调如实标注，不以生产密钥为验收前提。
+
+## 黑盒互操作（Q105）
+
+1. 先核对[公开向量](../security.md)的域分隔、LF、URL 和原始清单字节。覆盖错误公钥、跨目录、尾斜杠或换行变化、篡改、超限、缺文件、等长损坏、降级、包身份和组件冲突。
+2. 独立 JAR 从合成输入及临时密钥生成完整目录。允许在 `HMCL/src/test/java/xin/yanyuge/launcher/modpack/` 下增加少量自有测试，按文件接收产物，用开发测试工厂和回环服务验证 [PackManifestParser](../../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/manifest/PackManifestParser.java)、[PackTrust](../../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackTrust.java)、[PackClient](../../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackClient.java)、下载和更新。
+3. 不建立工程依赖，不修改玩家端生产信任范围、发行限制或上游业务代码。测试钥不得成为正式信任源。
+
+## 多版本验收（Q106）
+
+| 版本 | 输入与断言 |
+|---|---|
+| 1 | 两个外部 Mod、一个自托管 Mod、两个配置、一个资源包。玩家端接受签名，原始内容一致，外部来源无备用副本 |
+| 2 | 新增和移除 Mod、修改配置及可选属性。完整本地快照，只补传缺失对象，旧对象保留，玩家端正确更新 |
+| 3 | 模拟内容中断、双文件切换中断、外部冲突、公开延迟。只恢复匹配事务，重复发布幂等，区分 STORED 与 PUBLISHED |
+| 4 | 拒绝低序号和同序号不同字节。以更高序号发布旧内容并由客户端接受 |
+
+另验多目标签名隔离、无变化复用、候选重建、同 URL 跨存储中转、工作锁与 dry-run 零写入。
+
+## 最终发行物（Q107）
+
+在源码外的干净临时目录，仅用 Java 17 和最终 JAR 启动独立进程。检查 `--version`、`--help`、`docs agent-guide`、`docs --all`、`init`、`config validate --json`、`scan --offline --json`。准备模板所需合成输入。验证中文路径、UTF-8、JSON、退出码、离线文档、依赖及 COS SDK 资源、许可证保留。运行不依赖 Gradle、HMCL 或源码目录。

@@ -1,0 +1,102 @@
+# 配置、输入与工作目录
+
+[发布工具索引](../publisher-cli.md) · [扫描](scanning.md) · [存储](storage.md)
+
+## 项目配置（Q3–Q5、Q13–Q15）
+
+每个整合包一份 `publisher.toml`。默认在当前工作目录查找，也可用 `--config` 指定。`init` 生成带说明的模板。相对路径以声明它的配置文件所在目录为基准。输入是普通游戏运行目录，无需 Minecraft 本体、启动器实例描述或特定启动器。运维提供明确的包含范围。
+
+使用 `config_version = 1`。未知字段、必填项缺失、类型错误和规则冲突均报错，尽量一次列全，附字段路径及可用行列号。禁止静默迁移或改写已有配置。显式 CLI 参数优先于项目配置，再使用默认值。可覆盖输入、输出、展示版本、更新说明文件和目标。不能覆盖构建时间或关闭路径保护、签名验证。环境变量只按配置引用提供凭据或密钥文件路径。
+
+存储定义可内联，也可以由 `publish.storage_config` 引用共享 `storage.toml`。两处同名存储定义冲突时报错。目标名、存储连接名、存储前缀、公开地址分开。多个项目可共用连接。构建无需取得上传凭据，发布无需读取私钥。
+
+## 字段组合示意
+
+以下为拟议的项目示例，文件和环境变量名称仅为占位。实际模板、[机器可读规范](commands.md)和解析器需同步。也可把示例中的 `[storage.local]` 移到共享文件，在 `[publish]` 下指定 `storage_config = "../storage.toml"`。
+
+~~~toml
+config_version = 1
+
+[pack]
+id = "example"
+name = "示例整合包"
+version = "1.0.0"
+revision = "auto"
+
+[game]
+minecraft = "1.21.1"
+loader = "neoforge"
+loader_version = "21.1.233"
+
+[input]
+root = "./client"
+include = ["mods", "config", "kubejs"]
+exclude = ["mods/*.disabled", "**/*.bak"]
+
+[mods]
+directories = ["mods"]
+default_required = true
+optional = ["example_optional"]
+required = []
+
+[[rules]]
+match = "config/example.toml"
+policy = "managed"
+
+[sources]
+providers = ["modrinth", "curseforge"]
+strategy = "all"
+force_local = ["mods/internal/**"]
+
+[sources.modrinth]
+enabled = true
+
+[sources.curseforge]
+enabled = true
+api_key_env = "CURSEFORGE_API_KEY"
+
+[output]
+directory = "./dist"
+
+[signing]
+private_key_env = "PACK_PRIVATE_KEY_PATH"
+trusted_public_keys = ["./keys/public-key.pem"]
+
+[publish]
+target = "staging"
+
+[targets.staging]
+storage = "local"
+prefix = "main/"
+public_url = "https://packs.example.com/main/"
+verification = "storage"
+
+[storage.local]
+type = "local"
+root = "./staging"
+~~~
+
+## 目录隔离（Q16、Q116）
+
+目录均可配置。输入只读，发布工具私有数据属于运维项目，不写入 HMCL 或玩家数据目录。以目标名隔离构建，以完整公开 URL 隔离订阅历史。目标名称不得使路径越出输出根。
+
+~~~text
+项目/
+  publisher.toml
+  client/                       只读运行目录
+  dist/
+    staging/                    单个目标可独立迁移
+      manifest.json
+      manifest.json.sig
+      files/sha256/
+    production/                 独立清单、签名和文件
+  .publisher/
+    cache/                      可再生
+    history/                    长期保存
+    transactions/               未完成发布的恢复依据
+    temp/                       临时构建
+    logs/
+    reports/
+~~~
+
+仅单个目标的清单、签名及清单引用的对象可上传。不得把整个项目、工作目录或密钥作为发布源。输出替换规则见[构建](manifest-signing.md)，日志生命周期见[命令](commands.md)。
