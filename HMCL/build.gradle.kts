@@ -276,6 +276,8 @@ val brandWindowsLauncher = tasks.register<Exec>("brandWindowsLauncher") {
 }
 
 tasks.processResources {
+    // Keep the distribution license separate from dependencies' META-INF/LICENSE entries.
+    from(rootProject.layout.projectDirectory.file("LICENSE")) { into("yanyuge") }
     dependsOn(brandWindowsLauncher)
     from(windowIcons) { into("yanyuge/icons") }
     dependsOn(upsideDownTranslate)

@@ -38,6 +38,7 @@ import org.jackhuang.hmcl.util.platform.windows.WinRegRoot;
 import org.jackhuang.hmcl.util.versioning.GameVersionNumber;
 import org.jackhuang.hmcl.util.versioning.VersionNumber;
 import org.jetbrains.annotations.Nullable;
+import xin.yanyuge.launcher.modpack.subscription.PackStartup;
 
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -96,6 +97,9 @@ public final class LauncherHelper {
 
     private final TaskDialogPane launchingStepsPane = new TaskDialogPane(TaskCancellationAction.NORMAL);
 
+    /// Coordinates the server pack preflight and the native game process for this launch only.
+    private final PackStartup packStartup = new PackStartup();
+
     public Account getAccount() {
         return account;
     }
@@ -121,9 +125,22 @@ public final class LauncherHelper {
         disableOfflineSkin = true;
     }
 
+    /// Skip the duplicate check only on the handoff from a completed server pack installation.
+    public void markServerPackInstalled() {
+        packStartup.installed();
+    }
+
+    /// Start the appropriate preflight before opening the normal launch dialog.
     public void launch() {
         FXUtils.checkFxUserThread();
+        if (scriptFile == null)
+            packStartup.begin(gameInstance, setting, this::launchPrepared);
+        else
+            launchPrepared();
+    }
 
+    /// Continue directly without re-entering pack checks or selecting another account.
+    private void launchPrepared() {
         LOG.info("Launching game instance: " + gameInstance.getId());
 
         Controllers.dialog(launchingStepsPane);
@@ -302,7 +319,11 @@ public final class LauncherHelper {
                     );
                 }).thenComposeAsync(launcher -> { // launcher is prev task's result
                     if (scriptFile == null) {
-                        return Task.supplyAsync(launcher::launch);
+                        return Task.supplyAsync(() -> {
+                            ManagedProcess process = launcher.launch();
+                            packStartup.started(process.getProcess());
+                            return process;
+                        });
                     } else {
                         return Task.supplyAsync(() -> {
                             launcher.makeLaunchScript(scriptFile);
@@ -340,8 +361,10 @@ public final class LauncherHelper {
         launchingStepsPane.setExecutor(executor, false);
         executor.addTaskListener(new TaskListener() {
 
+            /// Release launch admission on cancellation or failure before process creation.
             @Override
             public void onStop(boolean success, TaskExecutor executor) {
+                packStartup.stopped();
                 runLater(() -> {
                     // Check if the application has stopped
                     // because onStop will be invoked if tasks fail when the executor service shut down.

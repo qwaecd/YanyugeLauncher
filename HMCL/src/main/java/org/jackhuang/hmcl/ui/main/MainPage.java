@@ -29,12 +29,8 @@ import javafx.scene.layout.VBox;
 import javafx.scene.text.TextFlow;
 import javafx.util.Duration;
 import org.jackhuang.hmcl.Metadata;
-import org.jackhuang.hmcl.download.DownloadProvider;
 import org.jackhuang.hmcl.game.*;
-import org.jackhuang.hmcl.setting.DownloadProviders;
 import org.jackhuang.hmcl.setting.GameDirectoryManager;
-import org.jackhuang.hmcl.task.Schedulers;
-import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.SVG;
@@ -53,20 +49,16 @@ import org.jackhuang.hmcl.upgrade.UpdateHandler;
 import org.jackhuang.hmcl.util.*;
 import org.jackhuang.hmcl.util.i18n.I18n;
 import org.jackhuang.hmcl.util.javafx.BindingMapping;
-import org.jackhuang.hmcl.util.platform.SystemInfo;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.UnmodifiableView;
+import xin.yanyuge.launcher.modpack.subscription.PackLaunch;
 
-import java.io.IOException;
 import java.util.Objects;
-import java.util.concurrent.CancellationException;
 import java.util.function.Consumer;
 
-import static org.jackhuang.hmcl.download.ComponentRemoteVersion.Type.RELEASE;
 import static org.jackhuang.hmcl.setting.SettingsManager.state;
 import static org.jackhuang.hmcl.ui.FXUtils.SINE;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
-import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
 /// Displays the launcher home controls for the currently selected game repository.
 public final class MainPage extends StackPane implements DecoratorPage {
@@ -93,6 +85,9 @@ public final class MainPage extends StackPane implements DecoratorPage {
     private TransitionPane announcementPane;
     private final StackPane updatePane;
     private final JFXButton menuButton;
+
+    /// Coordinates empty-repository launches and explicit server pack installation.
+    private final PackLaunch packLaunch = new PackLaunch();
 
     private RemoteVersion lastShownVersion;
 
@@ -231,7 +226,7 @@ public final class MainPage extends StackPane implements DecoratorPage {
                             graphic.getChildren().setAll(launchLabel);
                             FXUtils.setOnActionWithCooldown(launchButton, MainPage.this::launchNoGame);
                             if (tooltip == null)
-                                tooltip = new Tooltip(i18n("instance.launch.empty.tooltip"));
+                                tooltip = new Tooltip(PackLaunch.title());
                             FXUtils.installFastTooltip(launchButton, tooltip);
                         } else {
                             launchLabel.setText(i18n("instance.launch"));
@@ -297,7 +292,11 @@ public final class MainPage extends StackPane implements DecoratorPage {
             launchPane.getChildren().setAll(launchButton, menuButton);
         }
 
-        getChildren().addAll(updatePane, launchPane);
+        JFXButton installPack = new JFXButton(PackLaunch.title());
+        installPack.setOnAction(event -> packLaunch.start(true, menuButton::fire));
+        StackPane.setAlignment(installPack, Pos.BOTTOM_RIGHT);
+        StackPane.setMargin(installPack, new Insets(0, 240, 12, 0));
+        getChildren().addAll(updatePane, launchPane, installPack);
 
     }
 
@@ -340,44 +339,9 @@ public final class MainPage extends StackPane implements DecoratorPage {
         Instances.launch(repository.getSelectedInstance());
     }
 
-    /// Installs the latest supported release in the currently selected repository, then launches
-    /// that instance even if the selected repository or instance changes during installation.
+    /// Wait for the selected repository and install only when it has no instances.
     private void launchNoGame() {
-        HMCLGameRepository repository = GameDirectoryManager.getSelectedRepository();
-        DownloadProvider downloadProvider = DownloadProviders.getDownloadProvider();
-
-        Task<?> task = downloadProvider.getVersionsAsync(GameComponentType.GAME, null, false)
-                .thenApplyAsync(versions -> versions.stream()
-                        .filter(it -> it.getVersionType() == RELEASE)
-                        .filter(it -> NativePatcher.checkSupportedStatus(it.getGameVersion(), SystemInfo.SYSTEM_PLATFORM, SystemInfo.SYSTEM_VERSION) != NativePatcher.SupportStatus.UNSUPPORTED)
-                        .sorted()
-                        .findFirst()
-                        .orElseThrow(() -> new IOException("No versions found")))
-                .thenComposeAsync(version -> {
-                    HMCLDependencyManager dependency = repository.getDependency();
-
-                    String gameVersion = version.getGameVersion().toString();
-                    GameInstanceID instanceId = new GameInstanceID(gameVersion);
-
-                    try (HMCLGameBuilder builder = dependency.newGameBuilder(instanceId)) {
-                        return builder
-                                .component(GameComponentType.GAME, gameVersion)
-                                .buildAsync()
-                                .thenApplyAsync(ignored -> repository.getInstance(instanceId));
-                    }
-                })
-                .whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
-                    if (exception == null) {
-                        repository.setSelectedInstance(result);
-                        Instances.launch(result);
-                    } else if (!(exception instanceof CancellationException)) {
-                        LOG.warning("Failed to install game", exception);
-                        Controllers.dialog(StringUtils.getStackTrace(exception),
-                                i18n("install.failed"),
-                                MessageDialogPane.MessageType.WARNING);
-                    }
-                });
-        Controllers.taskDialog(task, i18n("instance.launch.empty.installing"), TaskCancellationAction.NORMAL);
+        packLaunch.start(false, menuButton::fire);
     }
 
     private void onUpgrade() {

@@ -10,15 +10,21 @@ a2c98af57d21f90dd189b17fd5373f1908b5433b
 | --- | --- | --- | --- |
 | [AGENTS.md](../../AGENTS.md) | 在原有 Java 规则前增加下游维护约束，确保 Agent 从根目录读取 | 对照上游新增要求，保留原规则适用范围 | 团队改用等效的统一入口 |
 | `.gitignore` | 忽略根目录个人测试文件 | 仅匹配 `/temp/` | 上游提供同等规则 |
-| `HMCL/build.gradle.kts` | 版本、签名、外壳图标及产物路径 | 核对图标组、内嵌外壳、标签和签名 | 上游提供等价发行配置 |
+| `HMCL/build.gradle.kts` | 版本、签名、外壳图标及产物路径。资源任务从仓库根目录复制完整 LICENSE 到 yanyuge，避免第三方同名资源冲突 | 核对图标组、内嵌外壳、许可文本、标签和签名 | 上游提供等价发行配置 |
 | `.github/workflows/gradle.yml` | 安装 Node.js 并调整产物名称和上传路径 | 核对图标依赖和无签名测试产物 | 上游支持同等构建环境与命名 |
-| `Metadata.java` | 名称、应用标识和链接 | 核对共享目录、品牌及下载地址 | 支持外部品牌配置 |
+| `Metadata.java` | 名称、应用标识、稳定版清单及更新日志地址 | 核对共享目录、品牌、下载地址及 stable.html 拼接规则 | 支持外部品牌配置 |
 | `ui/Controllers.java`、`ui/FXUtils.java`、`ui/main/MainPage.java` | 标题状态、自绘标题栏和窗口图标 | 复测验签、标题栏和任务栏图标 | 有等效品牌入口 |
+| `ui/main/MainPage.java` | 原空实例分支固定安装最新原版，无配置或扩展点可替换。委托 PackLaunch，并增加独立首装按钮与对应提示 | 复核仓库加载、选择菜单、普通启动及首装单次启动，核对 GameBuilder 布局、modpack.cfg 与隔离规则 | 上游允许注入空仓库动作和自定义安装按钮 |
+| `ui/instances/ModListPage.java` | 上游没有按实例过滤 Mod 操作的扩展点。扫描时加载 PackModAccess，行标签、开关、导入、批量操作、更新检查和还原菜单共用权限 | 复核行复用、异步刷新、禁用和备份后缀、全量及选中项更新、新增操作入口和其他 Provider 回归 | 上游提供统一的 Mod 权限和标签扩展点，覆盖单项和批量入口 |
+| `game/LauncherHelper.java` | Provider 补全受完整性开关控制，启动注入器无法跟踪进程。为独立恢复、首装免复查、启动前检查及进程锁交接增加 PackStartup 调用 | 复核账号与设置继承、脚本导出、任务取消、进程创建和启动器先退出，确认继续只启动一次 | 上游提供独立于完整性开关的启动前异步拦截及进程创建、失败回调 |
 | `ui/main/AboutPage.java`、`FeedbackPage.java` | 署名与反馈入口 | 保留上游版权和来源 | 支持自有页面配置 |
 | `setting/Accounts.java`、`ui/account/` 下的 `AccountListItemSkin.java`、`CreateAccountPane.java`、`MicrosoftAccountLoginPane.java` | 身份和缺少 ID 提示 | 核对登录方式和安全提醒 | 支持独立信任策略 |
 | `upgrade/IntegrityChecker.java` | 团队公钥和强制验签 | 验证错签、未签名与有效签名 | 支持独立发行方 |
-| `upgrade/UpdateChecker.java`、`UpdateHandler.java`、`ui/main/SettingsPage.java` | 限制更新入口、停用历史迁移 | 检查更新源及共享文件 | 完成自有更新接入后重审 |
+| `upgrade/UpdateChecker.java`、`UpdateHandler.java`、`ui/main/SettingsPage.java` | 上游动态接口与多渠道控件不能表达团队静态清单。委托 LauncherUpdates，固定 stable，支持重试，验签后复核包内身份，停用历史迁移。仅 UpdateHandler 同时掌握下载任务及两次进程交接，委托 UpdateTemp 清理本次临时 JAR | 检查更新源、版本比较、预览偏好、取消通知、两次交接的清理标记及共享文件 | 支持自定义清单、渠道、验签后检查和跨进程临时包清理 |
+| `upgrade/HMCLDownloadTask.java` | 复用 FetchTask 逐跳检查，拒绝启动器 JAR 重定向 | 确认下载执行器各路径仍调用检查 | 可配置拒绝重定向 |
+| [HMCLCore 的 CacheRepository](../../HMCLCore/src/main/java/org/jackhuang/hmcl/util/CacheRepository.java) | P3 需按签名清单的 SHA-256 缓存，现有读写校验只接受 40 位 SHA-1，增加独立的 64 位十六进制校验 | 复查旧 SHA-1、错误键、损坏缓存和命中行为 | 上游原生支持 SHA-256 缓存键 |
+| [HMCLCore 的 FetchTask](../../HMCLCore/src/main/java/org/jackhuang/hmcl/task/FetchTask.java) | 原有 beforeDownload 仅覆盖初始地址，新增默认无操作的逐跳检查。组合任务复用同一下载执行器，避免同步子任务绕过线程池限制 | 复测重定向、下载并发和取消，默认行为不变 | 上游提供等效的目标检查及组合任务调度入口 |
 
-Java 路径相对于 `HMCL/src/main/java/org/jackhuang/hmcl/`。新增的团队专用文档不列入上表。
+未注明模块的 Java 路径相对于 `HMCL/src/main/java/org/jackhuang/hmcl/`。新增的团队专用文档不列入上表。
 每次直接修改、删除或重命名上游文件时登记原路径。用 `git diff --name-status <基准SHA> HEAD`
 核对已提交差异，另查工作区及暂存区。同步时将基准更新到实际合入的上游提交，移除已消失的差异。

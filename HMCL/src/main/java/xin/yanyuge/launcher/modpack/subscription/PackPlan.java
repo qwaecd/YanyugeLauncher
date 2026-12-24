@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
+package xin.yanyuge.launcher.modpack.subscription;
+
+import org.jetbrains.annotations.NotNullByDefault;
+import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.Unmodifiable;
+import xin.yanyuge.launcher.modpack.manifest.PackManifest.Entry;
+import xin.yanyuge.launcher.modpack.subscription.PackTrust.Publication;
+
+import java.util.List;
+import java.util.Set;
+
+/// Read-only comparison result. Stage all inputs before changing any path, including reuse sources.
+/// The target publication and next state belong to the same future successful commit.
+@NotNullByDefault
+public record PackPlan(Publication installed, Publication target, @Unmodifiable List<Change> changes, State next) {
+    /// Freeze the operation order independently of the planner.
+    public PackPlan {
+        changes = List.copyOf(changes);
+    }
+
+    /// Per-instance history. Disabled IDs are a fallback when the old optional file is missing.
+    @NotNullByDefault
+    public record State(@Unmodifiable Set<String> initialized, @Unmodifiable Set<String> disabledIds) {
+        /// Take immutable copies of both sets.
+        public State {
+            initialized = Set.copyOf(initialized);
+            disabledIds = Set.copyOf(disabledIds);
+        }
+
+        /// P4 installations seed initialization from their installed manifest.
+        public static final State EMPTY = new State(Set.of(), Set.of());
+    }
+
+    /// Observed bytes, independent of the expected contents in either manifest.
+    @NotNullByDefault
+    public record Content(long size, String sha256) {
+        /// Match both signed content constraints.
+        boolean matches(Entry entry) {
+            return size == entry.size() && sha256.equals(entry.sha256());
+        }
+    }
+
+    /// One physical relative path. Absent before means create, absent target means remove.
+    /// For writes, reuseFrom identifies a verified local staging input or is null for normal download.
+    /// protect requires a permanent recovery copy independently of transaction rollback.
+    @NotNullByDefault
+    public record Change(String path, @Nullable Content before, @Nullable Entry target,
+                         @Nullable String reuseFrom, boolean protect) {
+    }
+}

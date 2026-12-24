@@ -51,6 +51,11 @@ public abstract class FetchTask<T extends @Nullable Object> extends Task<T> {
         return DOWNLOAD_EXECUTOR;
     }
 
+    /// Lets composite tasks run synchronous downloads under the same worker limit as standalone fetches.
+    public static Executor getDownloadExecutor() {
+        return DOWNLOAD_EXECUTOR::execute;
+    }
+
     /// Selects the repository used for cache lookups and writes.
     public void setCacheRepository(CacheRepository repository) {
         this.repository = repository;
@@ -61,6 +66,10 @@ public abstract class FetchTask<T extends @Nullable Object> extends Task<T> {
     /// @param url the candidate URL before redirects
     /// @throws IOException if the attempt cannot be prepared
     protected void beforeDownload(WebURL url) throws IOException {
+    }
+
+    /// Allows a caller to reject an HTTP(S) redirect before opening the next connection.
+    protected void checkRedirect(WebURL target) throws IOException {
     }
 
     /// Reads or installs a cached response and returns the task result.
@@ -413,6 +422,7 @@ public abstract class FetchTask<T extends @Nullable Object> extends Task<T> {
                                 if (!NetworkUtils.isHttpUri(target))
                                     throw new IOException("Redirected to non-HTTP URL: " + target);
 
+                                checkRedirect(target);
                                 currentURI = target;
                             } else {
                                 keepConnection = true;

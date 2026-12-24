@@ -44,7 +44,7 @@ public final class Metadata {
     public static final String PUBLISH_URL = Distribution.REPOSITORY;
     /// Source repository of this distribution.
     public static final String REPOSITORY_URL = Distribution.REPOSITORY;
-    /// Empty until a team endpoint is available.
+    /// Static stable descriptor for signed team releases.
     public static final String HMCL_UPDATE_URL = Distribution.UPDATE_URL;
     /// Manual downloads never point at upstream releases.
     public static final String MANUAL_UPDATE_URL = REPOSITORY_URL + "/releases";
@@ -53,7 +53,7 @@ public final class Metadata {
     /// Issue tracker for this distribution.
     public static final String CONTACT_URL = REPOSITORY_URL + "/issues";
     /// Team release notes.
-    public static final String CHANGELOG_URL = MANUAL_UPDATE_URL + "/";
+    public static final String CHANGELOG_URL = Distribution.UPDATE_ROOT;
     public static final String EULA_URL = DOCS_URL + "/eula/hmcl.html";
     public static final String GROUPS_URL = "https://www.bilibili.com/opus/905435541874409529";
 

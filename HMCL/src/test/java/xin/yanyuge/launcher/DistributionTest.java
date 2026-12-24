@@ -12,6 +12,7 @@ import org.jackhuang.hmcl.upgrade.UpdateHandler;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.junit.jupiter.api.Test;
 
+import java.net.URI;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -29,7 +30,9 @@ class DistributionTest {
         assertFalse(Metadata.OFFICIAL_BUILD);
         assertFalse(IntegrityChecker.isOfficial());
         assertFalse(IntegrityChecker.DISABLE_SELF_INTEGRITY_CHECK);
-        assertTrue(Metadata.HMCL_UPDATE_URL.isEmpty());
+        assertEquals("https://content.yanyuge.qwaecd.cn/launcher/stable.json", Metadata.HMCL_UPDATE_URL);
+        assertEquals("https://content.yanyuge.qwaecd.cn/packs/main/",
+                URI.create(Distribution.PACK_ROOT).resolve("main/").toString());
         assertFalse(UpdateHandler.processArguments(new String[0]));
         assertTrue(UpdateHandler.processArguments(new String[]{"--apply-to", "unused"}));
         if (!Distribution.RELEASE) {

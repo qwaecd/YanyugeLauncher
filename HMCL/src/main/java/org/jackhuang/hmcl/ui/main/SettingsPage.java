@@ -5,12 +5,10 @@ package org.jackhuang.hmcl.ui.main;
 import com.jfoenix.controls.JFXButton;
 import javafx.beans.InvalidationListener;
 import javafx.beans.WeakInvalidationListener;
-import javafx.beans.property.ObjectProperty;
 import javafx.beans.property.StringProperty;
 import javafx.css.PseudoClass;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
-import javafx.scene.Node;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.BorderPane;
@@ -31,7 +29,7 @@ import org.jackhuang.hmcl.util.i18n.I18n;
 import org.jackhuang.hmcl.util.i18n.SupportedLocale;
 import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jackhuang.hmcl.util.io.IOUtils;
-import org.jetbrains.annotations.NotNullByDefault;
+import org.jetbrains.annotations.Nullable;
 import org.tukaani.xz.XZInputStream;
 
 import java.io.IOException;
@@ -43,7 +41,6 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.zip.GZIPInputStream;
@@ -69,22 +66,15 @@ public final class SettingsPage extends ScrollPane {
         {
             ComponentList updatePaneList = new ComponentList();
             {
-                ObjectProperty<UpdateChannel> updateChannel;
                 {
 
-                    JFXButton updateButton = FXUtils.newToggleButton4(SVG.UPDATE, 20);
-                    updateButton.setOnAction(e -> onUpdate());
-                    updateButton.setPadding(Insets.EMPTY);
-                    FXUtils.installFastTooltip(updateButton, i18n("update.tooltip"));
-
-                    var updatePane = new UpdateChannelButton(updateButton);
-                    updateChannel = updatePane.valueProperty();
+                    var updatePane = new LineButton();
+                    updatePane.getStyleClass().add("update-pane");
                     updatePane.setTitle(i18n("update"));
-                    updatePane.setValue(UpdateChannel.getChannel());
-
-                    updatePane.setNullSafeConverter(channel -> i18n("update.channel." + channel.channelName));
-                    updatePane.setItems(List.of(UpdateChannel.STABLE, UpdateChannel.DEVELOPMENT));
-                    updatePane.setDescriptionConverter(channel -> i18n("update.note." + channel.channelName));
+                    updatePane.setTrailingText(i18n("update.channel.stable"));
+                    updatePane.setTrailingIcon(SVG.UPDATE);
+                    updatePane.setOnAction(event -> onUpdate());
+                    updatePane.disableProperty().bind(UpdateChecker.checkingUpdateProperty());
 
                     final StringProperty lblUpdateSubProperty = updatePane.subtitleProperty();
 
@@ -92,8 +82,6 @@ public final class SettingsPage extends ScrollPane {
                         updateListener = any -> {
                             boolean outdated = UpdateChecker.isOutdated();
 
-                            updateButton.setVisible(outdated);
-                            updateButton.setManaged(outdated);
                             updatePane.pseudoClassStateChanged(PseudoClass.getPseudoClass("active"), outdated);
 
                             if (UpdateChecker.isCheckingUpdate()) {
@@ -120,21 +108,6 @@ public final class SettingsPage extends ScrollPane {
                     }
 
                     updatePaneList.getContent().add(updatePane);
-                }
-
-                {
-                    LineSwitch previewPane = new LineSwitch();
-                    previewPane.setTitle(i18n("update.preview"));
-                    previewPane.setSubtitle(i18n("update.preview.subtitle"));
-                    previewPane.selectedProperty().bindBidirectional(settings().acceptPreviewUpdateProperty());
-
-                    InvalidationListener checkUpdateListener = e -> {
-                        UpdateChecker.requestCheckUpdate(updateChannel.get(), previewPane.isSelected());
-                    };
-                    updateChannel.addListener(checkUpdateListener);
-                    previewPane.selectedProperty().addListener(checkUpdateListener);
-
-                    updatePaneList.getContent().add(previewPane);
                 }
 
                 {
@@ -241,9 +214,11 @@ public final class SettingsPage extends ScrollPane {
         FXUtils.openFolder(LOG.getLogFile().getParent());
     }
 
+    /// Retry the stable check when there is no newer version to install.
     private void onUpdate() {
-        RemoteVersion target = UpdateChecker.getLatestVersion();
-        if (target == null) {
+        @Nullable RemoteVersion target = UpdateChecker.getLatestVersion();
+        if (target == null || !UpdateChecker.isOutdated()) {
+            UpdateChecker.init();
             return;
         }
         UpdateHandler.updateFrom(target);
@@ -373,19 +348,4 @@ public final class SettingsPage extends ScrollPane {
         }), Schedulers.io());
     }
 
-    /// Combines an independent update action with the channel selector's existing trailing content.
-    @NotNullByDefault
-    private static final class UpdateChannelButton extends LineSelectButton<UpdateChannel> {
-        /// Creates a channel selector with the supplied action before its value and dropdown icon.
-        private UpdateChannelButton(Node updateButton) {
-            getStyleClass().add("update-pane");
-            Node selection = Objects.requireNonNull(container.getTrailing());
-            setTrailing(null);
-            setMargin(selection, null);
-            HBox trailing = new HBox(SPACING, updateButton, selection);
-            trailing.setAlignment(Pos.CENTER_LEFT);
-            trailing.setPickOnBounds(false);
-            setTrailing(trailing);
-        }
-    }
 }

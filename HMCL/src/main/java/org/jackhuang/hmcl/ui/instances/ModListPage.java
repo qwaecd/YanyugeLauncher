@@ -67,6 +67,9 @@ import org.jackhuang.hmcl.util.io.NetworkUtils;
 import org.jackhuang.hmcl.util.javafx.ItemPropertyAsyncCache;
 import org.jackhuang.hmcl.util.versioning.GameVersionNumber;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.Unmodifiable;
+import xin.yanyuge.launcher.modpack.subscription.PackModAccess;
+import xin.yanyuge.launcher.modpack.subscription.PackModAccess.Action;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -111,6 +114,8 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
 
     private ModManager modManager;
     private @Nullable HMCLGameInstance gameInstance;
+    /// Published together with the current scan on the FX thread.
+    private PackModAccess access = PackModAccess.READ_ONLY;
 
     final EnumSet<ModLoaderType> supportedLoaders = EnumSet.noneOf(ModLoaderType.class);
 
@@ -122,7 +127,13 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
     public ModListPage(ObservableValue<? extends HMCLGameInstance.Optional> instanceContext) {
         Objects.requireNonNull(instanceContext, "instanceContext");
         FXUtils.applyDragListener(this, it -> ModManager.MOD_EXTENSIONS.contains(FileUtils.getExtension(it).toLowerCase(Locale.ROOT)), mods -> {
+            if (gameInstance == null || isLoading())
+                return;
             mods.forEach(it -> {
+                if (!access.canWrite(modManager.getDirectory().resolve(it.getFileName()))) {
+                    Controllers.showToast(access.notice());
+                    return;
+                }
                 try {
                     modManager.addMod(it);
                 } catch (IOException | IllegalArgumentException e) {
@@ -216,15 +227,12 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
 
             toolbarSelecting.getChildren().setAll(
                     createToolbarButton(i18n("button.remove"), SVG.DELETE_FOREVER, () -> {
-                        List<ModInfoObject> selectedMods = listView.getSelectionModel().getSelectedItems().stream()
-                            .filter(Objects::nonNull)
-                            .toList();
+                        var selectedMods = eligible(listView.getSelectionModel().getSelectedItems(), Action.REMOVE_OR_REPLACE);
 
                         if (selectedMods.isEmpty()) return;
 
-                        List<String> modNames = selectedMods.stream()
-                            .map(mod -> {
-                                LocalModFile modInfo = mod.getModInfo();
+                        @Unmodifiable List<String> modNames = selectedMods.stream()
+                            .map(modInfo -> {
                                 String name = modInfo.getName();
                                 return StringUtils.normalizeWhitespaces(StringUtils.isBlank(name) ? modInfo.getFileName() : name);
                             })
@@ -319,17 +327,27 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
         loadMods(modManager);
     }
 
+    /// Invalidate previous rows and pending callbacks when an instance is deselected.
     public void loadInstance(HMCLGameInstance.Optional instance) {
         this.gameInstance = instance.instance();
         if (gameInstance == null) {
+            modLoadRequestId++;
+            access = PackModAccess.READ_ONLY;
+            sourceItems.clear();
+            setLoading(false);
             return;
         }
 
         loadMods(gameInstance.getModManager());
     }
 
+    /// Bind the verified local permissions to this exact asynchronous scan.
     private void loadMods(ModManager modManager) {
+        @Nullable HMCLGameInstance instance = gameInstance;
+        if (instance == null || instance.getModManager() != modManager)
+            return;
         long requestId = ++modLoadRequestId;
+        access = PackModAccess.READ_ONLY;
 
         setLoading(true);
 
@@ -342,7 +360,8 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
             lock.lock();
             try {
                 modManager.refresh();
-                return modManager.getLocalFiles().stream().map(ModInfoObject::new).toList();
+                var files = modManager.getLocalFiles();
+                return pair(PackModAccess.load(instance, files), files.stream().map(ModInfoObject::new).toList());
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             } finally {
@@ -358,7 +377,10 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
                 supportedLoaders.addAll(modManager.getSupportedLoaders());
 
                 if (exception == null) {
-                    sourceItems.setAll(list);
+                    access = list.getKey();
+                    sourceItems.setAll(list.getValue());
+                    if (access == PackModAccess.READ_ONLY)
+                        Controllers.showToast(access.notice());
                 } else {
                     LOG.warning("Failed to load mods", exception);
                     sourceItems.clear();
@@ -369,13 +391,18 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
         }, Schedulers.javafx());
     }
 
+    /// Import into the captured manager without overwriting managed files.
     public void add() {
+        if (gameInstance == null || isLoading())
+            return;
+        var manager = modManager;
+        var permissions = access;
         FileChooser chooser = new FileChooser();
         chooser.setTitle(i18n("mods.add.title"));
         chooser.getExtensionFilters().setAll(new FileChooser.ExtensionFilter(i18n("extension.mod"), "*.jar", "*.zip", "*.litemod"));
         List<Path> res = Controllers.showOpenMultipleDialog(chooser);
 
-        if (res == null) return;
+        if (res == null || access != permissions || manager != modManager) return;
 
         // It's guaranteed that succeeded and failed are thread safe here.
         List<String> succeeded = new ArrayList<>(res.size());
@@ -383,8 +410,12 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
 
         Task.runAsync(() -> {
             for (Path file : res) {
+                if (!permissions.canWrite(manager.getDirectory().resolve(file.getFileName()))) {
+                    failed.add(FileUtils.getName(file));
+                    continue;
+                }
                 try {
-                    modManager.addMod(file);
+                    manager.addMod(file);
                     succeeded.add(FileUtils.getName(file));
                 } catch (Exception e) {
                     LOG.warning("Unable to add mod " + file, e);
@@ -400,15 +431,23 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
             if (!failed.isEmpty())
                 prompt.add(i18n("mods.add.failed", String.join(", ", failed)));
             Controllers.dialog(String.join("\n", prompt), i18n("mods.add"));
-            loadMods(modManager);
+            loadMods(manager);
         }).start();
     }
 
-    void removeSelected(Collection<ModInfoObject> selectedItems) {
+    /// Filter before confirmation so the dialog lists only actual targets.
+    private @Unmodifiable List<LocalModFile> eligible(Collection<ModInfoObject> selectedItems, Action action) {
+        @Unmodifiable List<LocalModFile> files = selectedItems.stream().filter(Objects::nonNull).map(ModInfoObject::getModInfo).toList();
+        @Unmodifiable List<LocalModFile> allowed = access.eligible(files, action);
+        if (allowed.size() != files.size())
+            Controllers.showToast(access.notice());
+        return allowed;
+    }
+
+    /// Recheck after confirmation in case the page has switched instances.
+    private void removeSelected(Collection<LocalModFile> selectedItems) {
         List<String> failed = new ArrayList<>();
-        selectedItems.stream()
-                .filter(Objects::nonNull)
-                .map(ModInfoObject::getModInfo)
+        access.eligible(selectedItems, Action.REMOVE_OR_REPLACE)
                 .forEach(info -> {
                     try {
                         info.delete();
@@ -423,11 +462,10 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
                     i18n("message.error"), MessageDialogPane.MessageType.ERROR);
     }
 
+    /// Apply the same toggle permissions as the row switch.
     void setSelectedEnabled(ObservableList<ModInfoObject> selectedItems, boolean enabled) {
         List<String> failed = new ArrayList<>();
-        selectedItems.stream()
-                .filter(Objects::nonNull)
-                .map(ModInfoObject::getModInfo)
+        eligible(selectedItems, enabled ? Action.ENABLE : Action.DISABLE)
                 .forEach(info -> {
                     try {
                         info.setActive(enabled);
@@ -458,12 +496,17 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
             return;
         }
 
+        @Unmodifiable List<LocalModFile> allowed = access.eligible(mods, Action.REMOVE_OR_REPLACE);
+        if (allowed.size() != mods.size())
+            Controllers.showToast(access.notice());
+        if (allowed.isEmpty())
+            return;
         Path modDirectory = gameInstance.getModManager().getDirectory();
         Runnable action = () -> Controllers.taskDialog(Task
                         .composeOptionalAsync(() -> {
                             GameVersionNumber version = gameInstance.getVersion();
                             if (version != GameVersionNumber.unknown()) {
-                                return new AddonCheckUpdatesTask(DownloadProviders.getDownloadProvider(), version.toString(), mods);
+                                return new AddonCheckUpdatesTask(DownloadProviders.getDownloadProvider(), version.toString(), allowed);
                             } else {
                                 LOG.warning("Failed to check for updates, due to unable to get instance game version");
                                 return null;
@@ -501,7 +544,12 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
         Controllers.navigate(Controllers.getDownloadPage());
     }
 
+    /// Recheck the current row and the restored destination when the menu action fires.
     public void rollback(LocalModFile from, LocalModFile to) {
+        if (!access.canRollback(from, to)) {
+            Controllers.showToast(access.notice());
+            return;
+        }
         try {
             modManager.rollback(from, to);
             refresh();
@@ -827,6 +875,9 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
             var tags = new ArrayList<Tag>(2);
 
             LocalModFile modInfo = dataItem.getModInfo();
+            @Nullable String management = page.access.label(modInfo);
+            if (management != null)
+                tags.add(new Tag(management));
             @Nullable ModProjectInfo projectInfo = dataItem.getProjectInfo();
 
             ModLoaderType modLoaderType = modInfo.getModLoaderType();
@@ -869,6 +920,10 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
             activeSwitch.setDisableAnimation(true);
             updateActiveState(modInfo.isActive());
             activeSwitch.setOnAction(event -> {
+                if (!page.access.allows(modInfo, activeSwitch.isSelected() ? Action.ENABLE : Action.DISABLE)) {
+                    updateActiveState(modInfo.isActive());
+                    return;
+                }
                 try {
                     modInfo.setActive(activeSwitch.isSelected());
                 } catch (IOException e) {
@@ -879,9 +934,11 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
                 }
             });
             activeSwitch.setDisableAnimation(!AnimationUtils.isAnimationEnabled());
-            restoreButton.setVisible(!modInfo.getMod().getOldFiles().isEmpty());
+            restoreButton.setVisible(modInfo.getMod().getOldFiles().stream()
+                    .anyMatch(backup -> page.access.canRollback(modInfo, backup)));
             restoreButton.setOnAction(e -> {
                 menu.get().getContent().setAll(modInfo.getMod().getOldFiles().stream()
+                        .filter(backup -> page.access.canRollback(modInfo, backup))
                         .map(localModFile -> new IconedMenuItem(null, localModFile.getVersion(),
                                 () -> page.rollback(modInfo, localModFile),
                                 popup.get()))
@@ -907,6 +964,8 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
         /// Updates the row's inactive pseudo-class and switch selection for the given active state.
         private void updateActiveState(boolean active) {
             pseudoClassStateChanged(INACTIVE, !active);
+            @Nullable ModInfoObject item = getItem();
+            activeSwitch.setDisable(item == null || !page.access.allows(item.getModInfo(), active ? Action.DISABLE : Action.ENABLE));
             activeSwitch.setSelected(active);
         }
     }

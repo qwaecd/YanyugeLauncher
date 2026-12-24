@@ -1,0 +1,10 @@
+烟雨阁启动器 / Yanyuge Launcher
+Copyright (C) 2013-2026 The HMCL Authors
+
+烟雨阁服务器运维团队基于 Hello Minecraft! Launcher 独立维护本发行版。
+截至 2026-12-24，团队修改了发行标识、启动器签名与更新流程，
+增加了服务器整合包订阅、安装、更新和 Mod 管理功能。
+上游项目 https://github.com/HMCL-dev/HMCL
+
+许可全文及 HMCL 附加条款见同目录 LICENSE。
+本发行版按许可提供，不附带担保。

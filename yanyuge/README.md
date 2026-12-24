@@ -18,11 +18,22 @@ CI 使用 `0.1.0-ci.<短提交>`。工作区改动不会改变提交号。两者
 保留上游微软、离线、外置账号入口。微软登录需自有 `MICROSOFT_AUTH_ID`。
 该 ID 与 `CURSEFORGE_API_KEY` 会打包到客户端，使用前确认分发权限。
 
+## 首次生成启动器密钥
+
+仅由发行人在仓库根目录用 PowerShell 7.2+ 手动运行
+`pwsh -NoProfile -File .\yanyuge\tools\New-LauncherSigningKey.ps1`。
+检查显示的目录后输入 `CREATE`。脚本在当前用户的本地应用数据目录下新建
+`Yanyuge-Signing/launcher-rsa-01`，生成 RSA-3072 密钥对。目录已存在时停止，
+中断后先检查已有文件，勿删除或覆盖原密钥。日常构建和后续发行不重复生成。
+
+`private.der` 是未加密的 PKCS#8 DER 私钥，仅在本机保管。只交接 `public.der` 和脚本输出的
+`publicKeySha256` 供登记。脚本不会修改发行配置或启动构建。整合包使用独立的 Ed25519 密钥。
+
 ## 受控发行
 
 1. 在受保护的发布环境保管 RSA PKCS#8 DER 私钥。只将对应的 X.509 DER 公钥保存到
    `HMCL/src/main/resources/yanyuge/public.der`，将其小写 SHA-256 填入 `publicKeySha256`。
-   审核公钥和指纹后再纳入版本控制。目前未配置生产密钥，正式构建应失败。
+   当前已登记启动器 RSA-3072 公钥和指纹，首次正式签名构建仍待验证。后续发行复用原密钥。
 2. 在独立干净检出中核对团队授权的 `vX.Y.Z` 标签及提交，配置环境变量
    `YANYUGE_SIGNATURE_KEY` 指向仓库外的私钥路径。勿将密钥交给 GitHub Actions。
 3. 仅在获准发行后运行 `.\gradlew.bat --no-daemon --no-build-cache -PyanyugeRelease=vX.Y.Z :HMCL:makeExecutables`，

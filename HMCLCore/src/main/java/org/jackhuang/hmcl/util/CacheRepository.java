@@ -89,8 +89,15 @@ public class CacheRepository {
         return getCacheDirectory().resolve(algorithm).resolve(hash.substring(0, 2)).resolve(hash);
     }
 
+    /// Accepts full SHA-256 content keys in their own namespace and preserves legacy validation elsewhere.
+    private static boolean validKey(String algorithm, @Nullable String hash) {
+        return "SHA-256".equals(algorithm)
+                ? hash != null && hash.matches("[0-9a-fA-F]{64}")
+                : DigestUtils.isSha1Digest(hash);
+    }
+
     protected boolean fileExists(String algorithm, String hash) {
-        if (!DigestUtils.isSha1Digest(hash)) return false;
+        if (!validKey(algorithm, hash)) return false;
         Path file = getFile(algorithm, hash);
         if (Files.exists(file)) {
             try {
@@ -103,14 +110,15 @@ public class CacheRepository {
         }
     }
 
-    private void checkHash(String hash) throws IOException {
-        if (!DigestUtils.isSha1Digest(hash)) {
-            throw new IOException("Not SHA-1 checksum: " + hash);
+    /// Rejects invalid content keys before building the cache path.
+    private void checkHash(String algorithm, String hash) throws IOException {
+        if (!validKey(algorithm, hash)) {
+            throw new IOException("Invalid cache checksum: " + hash);
         }
     }
 
     public void tryCacheFile(Path path, String algorithm, String hash) throws IOException {
-        checkHash(hash);
+        checkHash(algorithm, hash);
 
         Path cache = getFile(algorithm, hash);
         if (Files.isRegularFile(cache)) return;
@@ -118,7 +126,7 @@ public class CacheRepository {
     }
 
     public Path cacheFile(Path path, String algorithm, String hash) throws IOException {
-        checkHash(hash);
+        checkHash(algorithm, hash);
 
         Path cache = getFile(algorithm, hash);
         FileUtils.copyFile(path, cache);

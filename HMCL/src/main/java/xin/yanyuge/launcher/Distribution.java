@@ -16,8 +16,12 @@ public final class Distribution {
     public static final boolean RELEASE = BUILD.equals("release");
     /// Team repository and fallback support page.
     public static final String REPOSITORY = JarUtils.getAttribute("yanyuge.repository", "https://github.com/qwaecd/YanyugeLauncher");
-    /// No update service is deployed in this phase.
-    public static final String UPDATE_URL = "";
+    /// Public static launcher objects, independent of the pack subscription root.
+    public static final String UPDATE_ROOT = "https://content.yanyuge.qwaecd.cn/launcher/";
+    /// Only release builds contact this stable channel.
+    public static final String UPDATE_URL = UPDATE_ROOT + "stable.json";
+    /// First installs resolve main/ here. Existing instances keep their signed subscription URL.
+    public static final String PACK_ROOT = "https://content.yanyuge.qwaecd.cn/packs/";
 
     /// Only static access is supported.
     private Distribution() {

@@ -24,6 +24,7 @@ import org.jackhuang.hmcl.util.platform.OSVersion;
 import org.jackhuang.hmcl.util.platform.OperatingSystem;
 import org.jackhuang.hmcl.util.platform.SystemInfo;
 import org.jetbrains.annotations.Nullable;
+import xin.yanyuge.launcher.UpdateTemp;
 
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
@@ -45,9 +46,8 @@ public final class UpdateHandler {
     private UpdateHandler() {
     }
 
-    /**
-     * @return whether to exit
-     */
+    /// Handles update installation or schedules cleanup on the restarted launcher.
+    /// Returns true when the current process should exit.
     public static boolean processArguments(String[] args) {
         // Never migrate or remove upstream files in the shared HMCL directory.
         if (!xin.yanyuge.launcher.Distribution.RELEASE || Metadata.HMCL_UPDATE_URL.isBlank()) {
@@ -69,6 +69,9 @@ public final class UpdateHandler {
             return true;
         }
 
+        @Nullable Path installed = JarUtils.thisJarPath();
+        if (installed != null)
+            UpdateTemp.afterRestart(installed);
         return false;
     }
 
@@ -76,7 +79,8 @@ public final class UpdateHandler {
     /// Must be invoked on the JavaFX thread; a successful handoff exits this launcher process.
     public static void updateFrom(RemoteVersion version) {
         checkFxUserThread();
-        if (Metadata.HMCL_UPDATE_URL.isBlank() || !xin.yanyuge.launcher.Distribution.RELEASE) {
+        if (Metadata.HMCL_UPDATE_URL.isBlank() || !xin.yanyuge.launcher.Distribution.RELEASE
+                || !xin.yanyuge.launcher.LauncherUpdates.newer(Metadata.VERSION, version)) {
             return;
         }
 
@@ -86,15 +90,8 @@ public final class UpdateHandler {
         }
 
         Controllers.dialog(new UpgradeDialog(version, () -> {
-            Path downloaded;
-            try {
-                downloaded = Files.createTempFile("yanyuge-update-", ".jar");
-            } catch (IOException e) {
-                LOG.warning("Failed to create temp file", e);
-                return;
-            }
-
-            Task<?> task = new HMCLDownloadTask(version, downloaded)
+            var download = new UpdateTemp(version.integrityCheck().checksum());
+            Task<?> task = Task.composeAsync(Schedulers.io(), () -> new HMCLDownloadTask(version, download.reserve()))
                     .thenRunAsync(Schedulers.io(), () -> {
                         if (!IntegrityChecker.isSelfVerified() && !IntegrityChecker.DISABLE_SELF_INTEGRITY_CHECK) {
                             throw new IOException("Current JAR is not verified");
@@ -121,7 +118,7 @@ public final class UpdateHandler {
                             // Ignore
                         }
 
-                        requestUpdate(downloaded, getCurrentLocation());
+                        requestUpdate(download.file(), getCurrentLocation(), version.version(), download);
                         EntryPoint.exit(0);
                     })
                     .whenCompleteAsync(Schedulers.javafx(), (@Nullable Void ignored, @Nullable Throwable exception) -> {
@@ -130,10 +127,12 @@ public final class UpdateHandler {
                             Controllers.dialog(StringUtils.getStackTrace(exception), i18n("update.failed"), MessageType.ERROR);
                         }
                     });
+            download.track(task);
             Controllers.taskDialog(task, i18n("message.downloading"), TaskCancellationAction.NORMAL);
         }));
     }
 
+    /// Pass cleanup ownership to the restarted launcher after the existing replacement procedure.
     private static void applyUpdate(Path target) throws IOException {
         LOG.info("Applying update to " + target);
 
@@ -141,6 +140,7 @@ public final class UpdateHandler {
         if (!IntegrityChecker.DISABLE_SELF_INTEGRITY_CHECK && !IntegrityChecker.isSelfVerified()) {
             throw new SelfVerificationException();
         }
+        @Nullable UpdateTemp download = UpdateTemp.applying(self);
         ExecutableHeaderHelper.copyWithHeader(self, target);
 
         Optional<Path> newFilename = tryRename(target, Metadata.VERSION);
@@ -154,17 +154,23 @@ public final class UpdateHandler {
             }
         }
 
-        startJava(target);
+        launchJava(target, download);
     }
 
-    private static void requestUpdate(Path updateTo, Path self) throws IOException {
-        if (!IntegrityChecker.DISABLE_SELF_INTEGRITY_CHECK) {
-            IntegrityChecker.verifyJar(updateTo);
-        }
-        startJava(updateTo, "--apply-to", self.toString());
+    /// Verify the signed build identity before running the downloaded archive.
+    private static void requestUpdate(Path updateTo, Path self, String expectedVersion, @Nullable UpdateTemp download) throws IOException {
+        IntegrityChecker.verifyJar(updateTo);
+        xin.yanyuge.launcher.LauncherUpdates.checkBuild(updateTo, expectedVersion);
+        launchJava(updateTo, download, "--apply-to", self.toString());
     }
 
+    /// Ordinary restarts do not inherit a previous updater's cleanup request.
     public static void startJava(Path jar, String... appArgs) throws IOException {
+        launchJava(jar, null, appArgs);
+    }
+
+    /// Supply an update receipt only to processes involved in this download.
+    private static void launchJava(Path jar, @Nullable UpdateTemp download, String... appArgs) throws IOException {
         List<String> commandline = new ArrayList<>();
         commandline.add(JavaRuntime.getDefault().getBinary().toString());
 
@@ -187,10 +193,11 @@ public final class UpdateHandler {
         commandline.add(jar.toAbsolutePath().toString());
         commandline.addAll(Arrays.asList(appArgs));
         LOG.info("Starting process: " + maskCommandline(commandline));
-        new ProcessBuilder(commandline)
+        ProcessBuilder child = new ProcessBuilder(commandline)
                 .directory(Paths.get("").toAbsolutePath().toFile())
-                .inheritIO()
-                .start();
+                .inheritIO();
+        UpdateTemp.pass(child, download);
+        child.start();
     }
 
     private static String maskCommandline(List<String> commandline) {
@@ -236,13 +243,14 @@ public final class UpdateHandler {
     }
 
     // ==== support for old versions ===
+    /// Legacy migration stays disconnected from the team's update entry point.
     private static void performMigration() throws IOException {
         LOG.info("Migrating from old versions");
 
         Path location = getParentApplicationLocation()
                 .orElseThrow(() -> new IOException("Failed to get parent application location"));
 
-        requestUpdate(getCurrentLocation(), location);
+        requestUpdate(getCurrentLocation(), location, Metadata.VERSION, null);
     }
 
     /**

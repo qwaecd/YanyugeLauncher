@@ -1,0 +1,972 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
+package xin.yanyuge.launcher.modpack.subscription;
+
+import com.google.gson.JsonObject;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import org.jackhuang.hmcl.download.ComponentRemoteVersion;
+import org.jackhuang.hmcl.download.ComponentRemoteVersionList;
+import org.jackhuang.hmcl.download.DefaultCacheRepository;
+import org.jackhuang.hmcl.download.DefaultDependencyManager;
+import org.jackhuang.hmcl.download.DownloadProvider;
+import org.jackhuang.hmcl.game.DownloadInfo;
+import org.jackhuang.hmcl.game.DownloadType;
+import org.jackhuang.hmcl.game.GameComponentType;
+import org.jackhuang.hmcl.game.GameInstanceID;
+import org.jackhuang.hmcl.game.GameInstanceManifest;
+import org.jackhuang.hmcl.game.GameInstancePatch;
+import org.jackhuang.hmcl.game.ModpackHelper;
+import org.jackhuang.hmcl.modpack.ModpackConfiguration;
+import org.jackhuang.hmcl.modpack.server.ServerModpackManifest;
+import org.jackhuang.hmcl.modpack.server.ServerModpackProvider;
+import org.jackhuang.hmcl.setting.GameSettings;
+import org.jackhuang.hmcl.setting.GameSettingsPresetID;
+import org.jackhuang.hmcl.task.FetchTask;
+import org.jackhuang.hmcl.task.FileDownloadTask;
+import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.task.Task;
+import org.jackhuang.hmcl.task.TaskExecutor;
+import org.jackhuang.hmcl.task.TaskListener;
+import org.jackhuang.hmcl.task.UnboundedExecutorService;
+import org.jackhuang.hmcl.util.DigestUtils;
+import org.jackhuang.hmcl.util.gson.JsonUtils;
+import org.jackhuang.hmcl.util.versioning.GameVersionNumber;
+import org.jetbrains.annotations.NotNullByDefault;
+import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.Unmodifiable;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import xin.yanyuge.launcher.modpack.download.PackDownloads;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.Signature;
+import java.time.Duration;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/// Local-only integration tests with ephemeral keys and isolated HMCL metadata.
+@NotNullByDefault
+class PackSubscriptionTest {
+    /// Exact independent signing vector with no trailing newline.
+    private static final String VECTOR = """
+            {"schemaVersion":1,"id":"test","name":"Test","version":"v1","revision":1,"game":{"minecraft":"1.20.1","loader":{"type":"forge","version":"47"}},"files":[]}""";
+
+    /// The test publisher keeps its private key in memory only.
+    private final KeyPair signer = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+
+    /// Loopback-only context for the transient publisher.
+    private final PackTrust trust = PackTrust.development(List.of(encoded(signer)), true);
+
+    /// Metadata client with the same anchors as the instance adapter.
+    private final PackClient client = new PackClient(trust);
+
+    /// Bound only to IPv4 loopback, on an ephemeral port.
+    private final HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+
+    /// Default test subscription.
+    private final URI main = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/main/");
+
+    /// Exact response bodies for both directories.
+    private final Map<String, byte[]> responses = new ConcurrentHashMap<>();
+
+    /// Counts requests including attempted redirects.
+    private final AtomicInteger requests = new AtomicInteger();
+
+    /// Allows fixture initialization failures to surface as test errors.
+    PackSubscriptionTest() throws Exception {
+    }
+
+    /// Encodes an X.509 public key without exporting private material.
+    private static String encoded(KeyPair pair) {
+        return Base64.getEncoder().encodeToString(pair.getPublic().getEncoded());
+    }
+
+    /// Starts only the isolated fixture.
+    @BeforeEach
+    void start() {
+        server.createContext("/", this::respond);
+        server.start();
+    }
+
+    /// Always releases the bound port.
+    @AfterEach
+    void stop() {
+        server.stop(0);
+    }
+
+    /// Serves chunked bodies, redirects, stalled responses or a missing file.
+    private void respond(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            requests.incrementAndGet();
+            String path = exchange.getRequestURI().getPath();
+            if (path.startsWith("/redirect/")) {
+                exchange.getResponseHeaders().add("Location", main.resolve("manifest.json").toString());
+                exchange.sendResponseHeaders(302, -1);
+                return;
+            }
+            if (path.startsWith("/slow/")) {
+                exchange.sendResponseHeaders(200, 0);
+                try {
+                    Thread.sleep(500);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return;
+            }
+            byte @Nullable [] body = responses.get(path);
+            if (body == null) {
+                exchange.sendResponseHeaders(404, -1);
+                return;
+            }
+            exchange.sendResponseHeaders(200, 0);
+            exchange.getResponseBody().write(body);
+        }
+    }
+
+    /// Signs the literal wire format independently from the verifier.
+    private void publish(URI directory, String json) throws Exception {
+        Signature signature = Signature.getInstance("Ed25519");
+        signature.initSign(signer.getPrivate());
+        signature.update(("YanyugeServer/v1\n" + directory + "\n" + json).getBytes(StandardCharsets.UTF_8));
+        responses.put(directory.getPath() + "manifest.json", json.getBytes(StandardCharsets.UTF_8));
+        responses.put(directory.getPath() + "manifest.json.sig", signature.sign());
+    }
+
+    /// Cross-checks a Node.js-generated vector, including byte and directory binding.
+    @Test
+    void interoperability() throws Exception {
+        String key = "MCowBQYDK2VwAyEAcXveVLkMqzZT27SglVeDT0DCSwU39LF4VOd7bi0Am7w=";
+        byte[] signature = Base64.getDecoder().decode(
+                "FZChUNJ4w8V02XuAlumUURciofJsIVP2D9hzAE0MykH/B569abbYD/W1vIiSwCBt9E4CUvteNKAnTt9rrq4cCA==");
+        URI url = URI.create("https://packs.example.com/main/");
+        PackTrust ring = PackTrust.development(List.of(encoded(signer), key), false);
+        byte[] bytes = VECTOR.getBytes(StandardCharsets.UTF_8);
+        assertEquals("test", ring.verify(url, bytes, signature).manifest().id());
+        assertThrows(IOException.class, () -> ring.verify(url.resolve("/pre-test/"), bytes, signature));
+        assertThrows(IOException.class, () -> ring.verify(url, (VECTOR + "\n").getBytes(StandardCharsets.UTF_8), signature));
+        assertThrows(IOException.class, () -> trust.verify(url, bytes, signature));
+    }
+
+    /// No request leaves the client for an invalid directory.
+    @ParameterizedTest
+    @ValueSource(strings = {"http://example.com/main/", "http://localhost/main/", "file:///main/",
+            "https://example.com/main", "https://example.com/a/../main/", "https://example.com/%2e%2e/",
+            "https://example.com/main/?x", "https://user@example.com/main/", "https://example.com/main/#fragment"})
+    void invalidDirectory(String url) {
+        assertThrows(IOException.class, () -> client.fetch(URI.create(url)));
+        assertEquals(0, requests.get());
+    }
+
+    /// Neither HTTPS-only mode nor a redirect may reach a plain HTTP target.
+    @Test
+    void transport() throws Exception {
+        PackClient secure = new PackClient(PackTrust.development(List.of(encoded(signer)), false));
+        assertThrows(IOException.class, () -> secure.fetch(main));
+        assertEquals(0, requests.get());
+        assertThrows(IOException.class, () -> client.fetch(main.resolve("/redirect/")));
+        assertEquals(1, requests.get());
+        assertThrows(IOException.class, () -> client.fetch(main));
+        publish(main, VECTOR);
+        responses.put("/main/manifest.json.sig", new byte[65]);
+        assertThrows(IOException.class, () -> client.fetch(main));
+        responses.put("/main/manifest.json", new byte[PackTrust.MAX_BYTES + 1]);
+        assertThrows(IOException.class, () -> client.fetch(main));
+        PackClient shortBudget = new PackClient(trust, Duration.ofMillis(100));
+        assertThrows(HttpTimeoutException.class, () -> shortBudget.fetch(main.resolve("/slow/")));
+    }
+
+    /// Malformed JSON is only parsed after signature verification.
+    @Test
+    void verificationOrder() throws Exception {
+        publish(main, VECTOR);
+        responses.put("/main/manifest.json", new byte[]{'{'});
+        assertTrue(assertThrows(IOException.class, () -> client.fetch(main)).getMessage().contains("signature"));
+        publish(main, "{");
+        assertTrue(assertThrows(IOException.class, () -> client.fetch(main)).getMessage().contains("manifest"));
+        responses.remove("/main/manifest.json.sig");
+        assertThrows(IOException.class, () -> client.fetch(main));
+    }
+
+    /// Separate paths and instance names survive restart. Checking alone cannot commit an update.
+    @Test
+    void subscriptions(@TempDir Path root) throws Exception {
+        URI preview = main.resolve("/pre-test/");
+        publish(main, VECTOR.replace("Test", "测试"));
+        publish(preview, VECTOR.replace("test", "preview"));
+        Path first = Files.createDirectory(root.resolve("first"));
+        Path second = Files.createDirectory(root.resolve("second")).resolve("modpack.json");
+        new PackSubscriptions(first.resolve("modpack.json"), trust).saveInstalled(client.fetch(main));
+        PackSubscriptions other = new PackSubscriptions(second, trust);
+        other.saveInstalled(client.fetch(preview));
+        Path renamed = Files.move(first, root.resolve("renamed")).resolve("modpack.json");
+        PackSubscriptions store = new PackSubscriptions(renamed, trust);
+        var current = store.load().orElseThrow();
+        assertEquals(main, current.directory());
+        assertEquals("测试", current.manifest().name());
+        assertEquals("YanyugeServer", JsonUtils.fromJsonFile(renamed,
+                ModpackConfiguration.typeOf(JsonObject.class)).getType());
+        assertEquals(preview, client.check(other.load().orElseThrow()).directory());
+        assertThrows(IOException.class, () -> store.saveInstalled(other.load().orElseThrow()));
+        publish(main, VECTOR.replace("\"revision\":1", "\"revision\":3"));
+        var next = client.check(current);
+        assertEquals(3, next.manifest().revision());
+        assertEquals(current, store.load().orElseThrow());
+        store.saveInstalled(next);
+        assertEquals(next, store.load().orElseThrow());
+        assertThrows(IOException.class, () -> store.saveInstalled(current));
+        assertEquals(1, other.load().orElseThrow().manifest().revision());
+    }
+
+    /// Valid signatures cannot authorize an incompatible successor or reuse a revision for new bytes.
+    @Test
+    void incompatible() throws Exception {
+        publish(main, VECTOR);
+        var installed = client.fetch(main);
+        assertEquals(installed, client.check(installed));
+        String newer = VECTOR.replace("\"revision\":1", "\"revision\":2");
+        for (String json : List.of(VECTOR.replace("\"revision\":1", "\"revision\":0"),
+                VECTOR + " ", newer.replace("test", "another"), newer.replace("forge", "fabric"),
+                newer.replace("47", "48"), newer.replace("1.20.1", "1.21"))) {
+            publish(main, json);
+            assertThrows(IOException.class, () -> client.check(installed));
+        }
+    }
+
+    /// Missing, foreign and corrupt state stay distinct. No failed write replaces the existing file.
+    @Test
+    void ownership(@TempDir Path root) throws Exception {
+        Path file = root.resolve("modpack.json");
+        PackSubscriptions store = new PackSubscriptions(file, trust);
+        assertTrue(store.load().isEmpty());
+        publish(main, VECTOR);
+        var publication = client.fetch(main);
+        String foreign = "{\"type\":\"Server\",\"manifest\":{}}";
+        Files.writeString(file, foreign);
+        assertTrue(store.load().isEmpty());
+        assertThrows(IOException.class, () -> store.saveInstalled(publication));
+        assertEquals(foreign, Files.readString(file));
+        Files.writeString(file, "{");
+        assertThrows(IOException.class, store::load);
+        assertThrows(IOException.class, () -> store.saveInstalled(publication));
+        assertEquals("{", Files.readString(file));
+        Files.delete(file);
+        store.saveInstalled(publication);
+        String saved = Files.readString(file);
+        for (String broken : List.of(saved.replace("/main/", "/pre-test/"), saved.replace("Test", "Other"),
+                saved.replace("YanyugeServer", "Server"), saved.replace("\"version\":\"v1\"", "\"version\":\"v2\""),
+                saved.replace("\"id\":\"test\"", "\"id\":\"other\""), saved.replace("\"signature\"", "\"missing\""))) {
+            assertNotEquals(saved, broken);
+            Files.writeString(file, broken);
+            assertThrows(IOException.class, store::load);
+        }
+    }
+
+    /// Reloads the original signed file list and rejects a different trust set at commit time.
+    @Test
+    void retainedFiles(@TempDir Path root) throws Exception {
+        String json = VECTOR.replace("[]", """
+                [{"path":"mods/a.jar","kind":"mod","policy":"managed","required":false,
+                "modIds":["a","b"],"size":42,"sha256":"%s",
+                "sources":[{"type":"http","url":"files/a.jar"}]}]
+                """.formatted("ab".repeat(32)));
+        publish(main, json);
+        var candidate = client.fetch(main);
+        Path file = root.resolve("modpack.json");
+        KeyPair other = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        PackTrust wrong = PackTrust.development(List.of(encoded(other)), true);
+        PackSubscriptions untrusted = new PackSubscriptions(file, wrong);
+        assertThrows(IOException.class, () -> untrusted.saveInstalled(candidate));
+        assertTrue(Files.notExists(file));
+        new PackSubscriptions(file, trust).saveInstalled(candidate);
+        assertThrows(IOException.class, untrusted::load);
+        var loaded = new PackSubscriptions(file, trust).load().orElseThrow();
+        assertEquals(candidate, loaded);
+        assertEquals(List.of("a", "b"), loaded.manifest().files().get(0).modIds());
+    }
+
+    /// P3 stages a verified relative payload without committing or altering the subscription.
+    @Test
+    void stagePublication(@TempDir Path root) throws Exception {
+        byte[] payload = "fixture".getBytes(StandardCharsets.UTF_8);
+        responses.put("/main/files/config", payload);
+        publish(main, VECTOR.replace("[]", """
+                [{"path":"config/test.toml","kind":"config","policy":"preserve","size":7,
+                "sha256":"%s","sources":[{"type":"http","url":"files/config"}]}]
+                """.formatted(DigestUtils.digestToString("SHA-256", payload))));
+        var publication = client.fetch(main);
+        var provider = new DownloadProvider();
+        var cache = new DefaultCacheRepository(root.resolve("common"));
+        var batch = new PackDownloads(provider, cache, trust, publication);
+        Path staging = Files.createDirectory(root.resolve("staging"));
+        Path staged = batch.stage(publication.manifest().files().get(0), staging, null).run();
+        assertArrayEquals(payload, Files.readAllBytes(staged));
+        assertEquals(3, requests.get());
+        assertTrue(Files.notExists(root.resolve("modpack.json")));
+        assertTrue(Files.notExists(root.resolve("config")));
+        var forged = new PackTrust.Publication(main, VECTOR, publication.signature(), publication.manifest());
+        assertThrows(IOException.class, () -> new PackDownloads(provider, cache, trust, forged));
+    }
+
+    /// Use a normal versions layout as the live repository, without touching desktop settings.
+    private DefaultDependencyManager target(Path root) throws IOException {
+        var repository = new PackWorkspace(root.resolve("versions"));
+        repository.refresh();
+        var cache = new DefaultCacheRepository(root.resolve("cache"));
+        Path jar = Files.writeString(root.resolve("fixture.jar"), "client");
+        String hash = DigestUtils.digestToString("SHA-1", jar);
+        cache.cacheFile(jar, "SHA-1", hash);
+        return new DefaultDependencyManager(repository, new FixtureProvider(hash), cache);
+    }
+
+    /// Resolve only the two exact components and the cached synthetic client.
+    @NotNullByDefault
+    private static final class FixtureProvider extends DownloadProvider {
+        /// Content address of the synthetic client.
+        private final String hash;
+
+        /// No real component service is needed.
+        FixtureProvider(String hash) {
+            this.hash = hash;
+        }
+
+        /// Return a single matching version so a different pin fails resolution.
+        @Override
+        public @Unmodifiable Task<ComponentRemoteVersionList<?>> getVersionsAsync(
+                GameComponentType type, @Nullable GameVersionNumber minecraft, boolean refresh) {
+            boolean game = type == GameComponentType.GAME;
+            if (!game) {
+                assertEquals(GameComponentType.FORGE, type);
+                assertEquals("1.20.1", String.valueOf(minecraft));
+            }
+            var version = new ComponentRemoteVersion(type, GameVersionNumber.asGameVersion("1.20.1"),
+                    game ? "1.20.1" : "47", null, ComponentRemoteVersion.Type.RELEASE, List.of()) {
+                /// Supply synthetic patches to the real GameBuilder.
+                @Override
+                public Task<GameInstancePatch> getInstallTask(DefaultDependencyManager manager,
+                                                               GameInstanceManifest base, Path mods) {
+                    assertEquals(manager.getGameRepository().getInstanceRoot(base.id()).resolve("mods"), mods);
+                    var patch = new GameInstancePatch(type.getPatchId()).withVersion(getSelfVersion());
+                    return Task.completed(game ? patch.withMainClass("fixture.Main").withDownload(Map.of(
+                            DownloadType.CLIENT, new DownloadInfo("https://example.invalid/client.jar", hash))) : patch);
+                }
+            };
+            return Task.completed(ComponentRemoteVersionList.of(type, new TreeSet<>(List.of(version))));
+        }
+    }
+
+    /// Use the same installer as the home page with a test-only trust context.
+    private PackInstall installer(DefaultDependencyManager target) {
+        return new PackInstall(target, trust);
+    }
+
+    /// Sign one file, including the default-enabled optional mod case.
+    private void publishFile(String path) throws Exception {
+        byte[] payload = "fixture".getBytes(StandardCharsets.UTF_8);
+        responses.put("/main/files/mod", payload);
+        publish(main, VECTOR.replace("[]", """
+                [{"path":"%s","kind":"mod","policy":"managed","modIds":["fixture"],"required":false,
+                "size":7,"sha256":"%s","sources":[{"type":"http","url":"files/mod"}]}]
+                """.formatted(path, DigestUtils.digestToString("SHA-256", payload))));
+    }
+
+    /// Loading is not emptiness. The listener must detach before a second snapshot arrives.
+    @Test
+    void waitForSnapshot(@TempDir Path root) {
+        var repository = new PackWorkspace(root.resolve("versions"));
+        var ready = new AtomicInteger();
+        PackLaunch.afterLoad(repository, ready::incrementAndGet);
+        assertEquals(0, ready.get());
+        repository.refresh();
+        repository.refresh();
+        assertEquals(1, ready.get());
+        assertEquals(0, requests.get());
+    }
+
+    /// The first-install branch is independent of inherited integrity settings.
+    @Test
+    void routeHomeClick() {
+        var launched = new AtomicInteger();
+        var chosen = new AtomicInteger();
+        var installed = new AtomicInteger();
+        var ordinary = new GameInstanceID("Ordinary");
+        PackLaunch.route(false, 0, null, ignored -> fail(), () -> fail(), installed::incrementAndGet);
+        PackLaunch.route(false, 1, null, ignored -> fail(), chosen::incrementAndGet, () -> fail());
+        PackLaunch.route(false, 1, ordinary, selected -> {
+            assertSame(ordinary, selected);
+            launched.incrementAndGet();
+        }, () -> fail(), () -> fail());
+        PackLaunch.route(true, 1, ordinary, ignored -> fail(), () -> fail(), installed::incrementAndGet);
+        assertEquals(1, launched.get());
+        assertEquals(1, chosen.get());
+        assertEquals(2, installed.get());
+        assertEquals(0, requests.get());
+    }
+
+    /// A bad file leaves no live instance. A fresh attempt fetches once and launches once.
+    @Test
+    void retryFirstInstall(@TempDir Path root) throws Exception {
+        var target = target(root);
+        var repository = target.getGameRepository();
+        publishFile("mods/optional.jar");
+        responses.put("/main/files/mod", "corrupt".getBytes(StandardCharsets.UTF_8));
+        assertThrows(IOException.class, () -> installer(target).install(main).run());
+        assertTrue(Files.notExists(root.resolve("versions/Test")));
+        assertEquals(0, repository.getInstanceCount());
+        publishFile("mods/optional.jar");
+        requests.set(0);
+        var launched = new AtomicInteger();
+        var retry = installer(target);
+        var attempt = retry.install(main).thenComposeAsync(id -> PackLaunch.refresh(repository, retry, id, Runnable::run, instance -> {
+            assertEquals("Test", id.id());
+            assertEquals(root.resolve("versions/Test"), instance.getRunDirectory());
+            assertEquals(root.resolve("versions/Test/modpack.cfg"), instance.getModpackConfigurationFile());
+            launched.incrementAndGet();
+        }));
+        assertTrue(attempt.executor().test());
+        assertEquals(1, launched.get());
+        assertEquals(3, requests.get());
+        assertEquals("fixture", Files.readString(root.resolve("versions/Test/mods/optional.jar")));
+        assertEquals("client", Files.readString(root.resolve("versions/Test/Test.jar")));
+        var instance = repository.getInstance(new GameInstanceID("Test"));
+        assertEquals(main, new PackSubscriptions(instance, trust).load().orElseThrow().directory());
+        assertTrue(Files.notExists(root.resolve("mods")));
+        try (var paths = Files.list(root)) {
+            assertFalse(paths.anyMatch(path -> path.getFileName().toString().startsWith(".yanyuge-install-")));
+        }
+    }
+
+    /// Count registered and unregistered owners without modifying either.
+    @Test
+    void preserveOrdinaryInstance(@TempDir Path root) throws Exception {
+        Path ordinary = Files.createDirectories(root.resolve("versions/Test"));
+        Files.writeString(ordinary.resolve("Test.json"), "{\"mainClass\":\"ordinary.Main\"}");
+        Files.createDirectory(root.resolve("versions/Test-2"));
+        var target = target(root);
+        assertEquals(1, target.getGameRepository().getInstanceCount());
+        publish(main, VECTOR);
+        assertEquals("Test-3", installer(target).install(main).run().id());
+        assertEquals("{\"mainClass\":\"ordinary.Main\"}", Files.readString(ordinary.resolve("Test.json")));
+        assertTrue(Files.notExists(ordinary.resolve("modpack.cfg")));
+        assertEquals(2, requests.get());
+    }
+
+    /// A missing binding during refresh must not hand an ordinary instance to launch.
+    @Test
+    void lostBindingBeforeLaunch(@TempDir Path root) throws Exception {
+        var manager = target(root);
+        var install = installer(manager);
+        publish(main, VECTOR);
+        var id = install.install(main).run();
+        Files.delete(root.resolve("versions/Test/modpack.cfg"));
+        assertThrows(IOException.class, () -> PackLaunch.refresh(manager.getGameRepository(), install, id,
+                Runnable::run, ignored -> fail()).run());
+        assertEquals(2, requests.get());
+    }
+
+    /// Dynamic HMCL paths must remain reserved even when P1 accepts the entry.
+    @ParameterizedTest
+    @ValueSource(strings = {"TEST.json", "Test.jar/file", "MODPACK.cfg"})
+    void rejectMetadata(String path, @TempDir Path root) throws Exception {
+        publishFile(path);
+        assertThrows(IOException.class, () -> installer(target(root)).install(main).run());
+        assertEquals(2, requests.get());
+        assertTrue(Files.notExists(root.resolve("versions/Test")));
+    }
+
+    /// An external directory must never receive files through a redirected versions parent.
+    @Test
+    void rejectLink(@TempDir Path root) throws Exception {
+        Path outside = Files.createDirectory(root.resolve("outside"));
+        try {
+            Files.createSymbolicLink(root.resolve("versions"), outside);
+        } catch (IOException | UnsupportedOperationException e) {
+            // Standard Windows users can create junctions without symbolic link privileges.
+            if (!System.getProperty("os.name").startsWith("Windows"))
+                org.junit.jupiter.api.Assumptions.abort("Symbolic links unavailable");
+            var junction = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                    "New-Item -ItemType Junction -Path versions -Target (Resolve-Path outside).Path -ErrorAction Stop")
+                    .directory(root.toFile()).start();
+            assertEquals(0, junction.waitFor());
+        }
+        publish(main, VECTOR);
+        assertThrows(IOException.class, () -> installer(target(root)).install(main).run());
+        assertTrue(Files.notExists(outside.resolve("Test")));
+    }
+
+    /// Refuse to overwrite another owner arriving after the initial name check.
+    @Test
+    void occupiedDestination(@TempDir Path root) throws Exception {
+        Path destination = root.resolve("versions/Test");
+        publishFile("mods/optional.jar");
+        server.createContext("/main/files/mod", exchange -> {
+            Files.createDirectory(destination);
+            Files.writeString(destination.resolve("player.txt"), "keep");
+            respond(exchange);
+        });
+        assertThrows(IOException.class, () -> installer(target(root)).install(main).run());
+        assertEquals("keep", Files.readString(destination.resolve("player.txt")));
+        assertTrue(Files.notExists(destination.resolve("modpack.cfg")));
+    }
+
+    /// Resolve the real inheritance chain and consume the first-install exemption.
+    @Test
+    void inheritedChecks() {
+        var preset = new GameSettings.Preset(GameSettingsPresetID.NIL);
+        var local = new GameSettings.Instance();
+        var settings = GameSettings.resolve(preset, local);
+        assertTrue(PackCheck.enabled(settings, false));
+        assertFalse(PackCheck.enabled(settings, true));
+        preset.notCheckGameProperty().setValue(true);
+        assertFalse(PackCheck.enabled(settings, false));
+        local.getOverrideProperties().add(GameSettings.PROPERTY_NOT_CHECK_GAME);
+        local.notCheckGameProperty().setValue(false);
+        assertTrue(PackCheck.enabled(settings, false));
+        preset.notCheckGameProperty().setValue(false);
+        local.notCheckGameProperty().setValue(true);
+        assertFalse(PackCheck.enabled(settings, false));
+    }
+
+    /// Build a registered desktop-layout instance without touching the user's settings.
+    private DefaultDependencyManager registered(Path root) throws IOException {
+        Path folder = Files.createDirectories(root.resolve("versions/Test"));
+        Files.writeString(folder.resolve("Test.json"), "{\"mainClass\":\"fixture.Main\"}");
+        return target(root);
+    }
+
+    /// Ordinary instances and the original Server provider must never enter the custom check.
+    @Test
+    void ordinaryAndServer(@TempDir Path root) throws Exception {
+        var manager = registered(root);
+        var instance = manager.getGameRepository().getInstance(new GameInstanceID("Test"));
+        var check = new PackCheck(instance, manager, () -> fail(), new PackGame());
+        assertFalse(check.managed());
+        Files.writeString(instance.getModpackConfigurationFile(), "{\"type\":\"Server\",\"manifest\":{}}");
+        assertFalse(check.managed());
+        assertEquals(0, requests.get());
+        assertTrue(Files.notExists(instance.getInstanceRoot().resolve(".hmcl")));
+    }
+
+    /// No key lookup, hash or repair when checks are off, even for an externally disabled required mod.
+    @Test
+    void uncheckedRequired(@TempDir Path root) throws Exception {
+        var manager = registered(root);
+        var instance = manager.getGameRepository().getInstance(new GameInstanceID("Test"));
+        publishFile("mods/required.jar");
+        String json = new String(responses.get("/main/manifest.json"), StandardCharsets.UTF_8);
+        publish(main, json.replace("false", "true"));
+        new PackSubscriptions(instance, trust).saveInstalled(client.fetch(main));
+        Path mods = Files.createDirectory(instance.getInstanceRoot().resolve("mods"));
+        Files.writeString(mods.resolve("required.jar.disabled"), "changed");
+        requests.set(0);
+        var game = new PackGame();
+        var check = new PackCheck(instance, manager, () -> fail(), game);
+        assertTrue(check.managed());
+        assertEquals(PackCheck.Result.LAUNCH, check.run(false).run());
+        game.release();
+        assertEquals(0, requests.get());
+        assertTrue(Files.notExists(mods.resolve("required.jar")));
+        assertEquals("changed", Files.readString(mods.resolve("required.jar.disabled")));
+    }
+
+    /// A single check follows the original directory and commits its newer publication before admission.
+    @Test
+    void updateBeforeLaunch(@TempDir Path root) throws Exception {
+        var manager = registered(root);
+        var instance = manager.getGameRepository().getInstance(new GameInstanceID("Test"));
+        var store = new PackSubscriptions(instance, trust);
+        URI preview = main.resolve("/pre-test/");
+        publish(preview, VECTOR);
+        store.saveInstalled(client.fetch(preview));
+        publish(preview, VECTOR.replace("\"revision\":1", "\"revision\":3"));
+        requests.set(0);
+        var game = new PackGame();
+        var check = new PackCheck(instance, manager, () -> trust, game);
+        var task = check.run(true);
+        assertTrue(task.executor().test());
+        assertEquals(PackCheck.Result.LAUNCH, task.getResult());
+        assertEquals(3, store.load().orElseThrow().manifest().revision());
+        assertEquals(2, requests.get());
+        assertThrows(IOException.class, () -> PackUpdate.gameLease(instance));
+        game.release();
+        try (var ignored = PackUpdate.gameLease(instance)) {
+            assertEquals(2, requests.get());
+        }
+    }
+
+    /// Failure requires a choice. Neither Cancel nor Continue sends another request.
+    @ParameterizedTest
+    @ValueSource(strings = {"missing", "invalid", "damaged", "timeout", "checksum"})
+    void failedCheck(String source, @TempDir Path root) throws Exception {
+        var manager = registered(root);
+        var instance = manager.getGameRepository().getInstance(new GameInstanceID("Test"));
+        publish(main, VECTOR);
+        new PackSubscriptions(instance, trust).saveInstalled(client.fetch(main));
+        if (source.equals("damaged"))
+            Files.writeString(instance.getModpackConfigurationFile(), "{\"type\":\"YanyugeServer\",\"manifest\":");
+        if (source.equals("invalid"))
+            responses.put("/main/manifest.json.sig", new byte[64]);
+        if (source.equals("missing"))
+            responses.clear();
+        if (source.equals("checksum")) {
+            publishFile("mods/optional.jar");
+            String json = new String(responses.get("/main/manifest.json"), StandardCharsets.UTF_8);
+            publish(main, json.replace("\"revision\":1", "\"revision\":2"));
+            responses.put("/main/files/mod", "corrupt".getBytes(StandardCharsets.UTF_8));
+        }
+        requests.set(0);
+        var game = new PackGame();
+        var check = new PackCheck(instance, manager, () -> {
+            if (source.equals("timeout"))
+                throw new HttpTimeoutException("https://example.invalid/private");
+            return trust;
+        }, game);
+        assertTrue(check.managed());
+        assertEquals(PackCheck.Result.ASK, check.run(true).run());
+        assertFalse(check.message().contains("https://"));
+        assertFalse(check.message().contains(root.toString()));
+        if (source.equals("missing"))
+            assertTrue(check.message().contains("404"));
+        if (source.equals("checksum")) {
+            assertTrue(check.message().contains("SHA-256"), check.message());
+            assertTrue(check.message().contains("mods/optional.jar"));
+            assertEquals(1, new PackSubscriptions(instance, trust).load().orElseThrow().manifest().revision());
+        }
+        int count = requests.get();
+        var cancelled = new PackStartup.Decision(false, ignored -> fail());
+        cancelled.cancel();
+        cancelled.accept();
+        AtomicInteger launches = new AtomicInteger();
+        var continued = new PackStartup.Decision(false, retry -> {
+            assertFalse(retry);
+            assertEquals(PackCheck.Result.LAUNCH, assertDoesNotThrow(() -> check.run(retry).run()));
+            launches.incrementAndGet();
+        });
+        continued.accept();
+        continued.accept();
+        game.release();
+        assertEquals(1, launches.get());
+        assertEquals(count, requests.get());
+    }
+
+    /// Publish a distinct managed payload under the same pack ID and instance display name on both tracks.
+    private void publishRevision(URI directory, int revision, String value) throws Exception {
+        byte[] payload = value.getBytes(StandardCharsets.UTF_8);
+        responses.put(directory.getPath() + "files/channel", payload);
+        publish(directory, VECTOR.replace("\"revision\":1", "\"revision\":" + revision)
+                .replace("\"v1\"", "\"v" + revision + "\"").replace("[]", """
+                        [{"path":"config/channel.txt","kind":"config","policy":"managed",
+                          "size":%d,"sha256":"%s","sources":[{"type":"http","url":"files/channel"}]}]
+                        """.formatted(payload.length, DigestUtils.digestToString("SHA-256", payload))));
+    }
+
+    /// Refresh through the home-page handoff and check that admission does not fetch a second publication.
+    private GameInstanceID installChannel(DefaultDependencyManager manager, URI directory) throws Exception {
+        int before = requests.get();
+        var install = installer(manager);
+        var installation = install.install(directory);
+        assertTrue(installation.executor().test(), install::failure);
+        var id = Objects.requireNonNull(installation.getResult());
+        var calls = new AtomicInteger();
+        PackLaunch.refresh(manager.getGameRepository(), install, id, Runnable::run, instance -> {
+            var game = new PackGame();
+            try {
+                var check = new PackCheck(instance, manager, () -> fail(), game);
+                assertTrue(check.managed());
+                assertEquals(PackCheck.Result.LAUNCH, assertDoesNotThrow(() -> check.run(false).run()));
+                calls.incrementAndGet();
+            } finally {
+                game.release();
+            }
+        }).run();
+        assertEquals(1, calls.get());
+        assertEquals(3, requests.get() - before);
+        return id;
+    }
+
+    /// Resolve the latest repository member on each click and verify the persisted binding after admission.
+    private void launchChannel(DefaultDependencyManager manager, GameInstanceID id, URI directory,
+                               int revision, String expected) throws Exception {
+        var repository = manager.getGameRepository();
+        repository.refresh();
+        var instance = repository.getInstance(id);
+        var game = new PackGame();
+        try {
+            var check = new PackCheck(instance, manager, () -> trust, game);
+            var task = check.run(true);
+            assertTrue(task.executor().test());
+            assertEquals(PackCheck.Result.LAUNCH, task.getResult(), check::message);
+            assertTrue(game.launching());
+            var publication = new PackSubscriptions(instance, trust).load().orElseThrow();
+            assertEquals(directory, publication.directory());
+            assertEquals(revision, publication.manifest().revision());
+            assertEquals(expected, Files.readString(instance.getRunDirectory().resolve("config/channel.txt")));
+        } finally {
+            game.release();
+        }
+    }
+
+    /// Two live installations share a cache but never a binding, revision, working directory or payload.
+    @Test
+    void parallelChannels(@TempDir Path root) throws Exception {
+        var manager = target(root);
+        URI preview = main.resolve("/pre-test/");
+        publishRevision(main, 1, "stable-one");
+        publishRevision(preview, 8, "preview-eight");
+        var stableId = installChannel(manager, main);
+        var previewId = installChannel(manager, preview);
+        assertNotEquals(stableId, previewId);
+        var repository = manager.getGameRepository();
+        assertEquals(2, repository.getInstanceCount());
+        Path stableRoot = repository.getInstance(stableId).getRunDirectory();
+        Path previewRoot = repository.getInstance(previewId).getRunDirectory();
+        Path player = Files.writeString(stableRoot.resolve("player.txt"), "keep");
+        publishRevision(main, 2, "stable-two");
+        publishRevision(preview, 9, "preview-nine");
+        launchChannel(manager, stableId, main, 2, "stable-two");
+        assertEquals("preview-eight", Files.readString(previewRoot.resolve("config/channel.txt")));
+        launchChannel(manager, previewId, preview, 9, "preview-nine");
+        publishRevision(main, 5, "stable-five");
+        launchChannel(manager, stableId, main, 5, "stable-five");
+        assertEquals("preview-nine", Files.readString(previewRoot.resolve("config/channel.txt")));
+        assertEquals("keep", Files.readString(player));
+        assertTrue(Files.notExists(previewRoot.resolve("player.txt")));
+        assertEquals(15, requests.get());
+        launchChannel(manager, stableId, main, 5, "stable-five");
+        assertEquals(17, requests.get());
+    }
+
+    /// Stand-in for the game, checking its working directory independently of launcher memory.
+    @NotNullByDefault
+    public static final class LocalClient {
+        /// Fail the child process if the old version is no longer intact.
+        public static void main(String @Unmodifiable [] args) throws IOException {
+            if (!"second".equals(Files.readString(Path.of("config/channel.txt")))
+                    || !"client".equals(Files.readString(Path.of(args[0] + ".jar"))))
+                throw new IOException("Incomplete local installation");
+        }
+    }
+
+    /// Hand off the lease to a real JVM in the selected instance without starting Minecraft.
+    private static void startLocalClient(PackGame game, Path directory, GameInstanceID id) throws Exception {
+        Path classes = Path.of(LocalClient.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        var child = new ProcessBuilder(ProcessHandle.current().info().command().orElseThrow(),
+                "-cp", classes.toString(), LocalClient.class.getName(), id.id()).directory(directory.toFile()).start();
+        try {
+            game.started(child.toHandle());
+            assertTrue(child.waitFor(15, TimeUnit.SECONDS));
+            assertEquals(0, child.exitValue());
+        } finally {
+            if (child.isAlive())
+                child.destroyForcibly();
+        }
+    }
+
+    /// A failed upgrade must leave the previous revision usable until a later click succeeds.
+    @Test
+    void continueAfterBrokenUpgrade(@TempDir Path root) throws Exception {
+        var manager = target(root);
+        publishRevision(main, 1, "first");
+        var id = installChannel(manager, main);
+        publishRevision(main, 2, "second");
+        launchChannel(manager, id, main, 2, "second");
+        var instance = manager.getGameRepository().getInstance(id);
+        Path config = instance.getModpackConfigurationFile();
+        String previous = Files.readString(config);
+        publishRevision(main, 3, "third");
+        responses.put("/main/files/channel", "wrong".getBytes(StandardCharsets.UTF_8));
+        var game = new PackGame();
+        var check = new PackCheck(instance, manager, () -> trust, game);
+        var task = check.run(true);
+        assertTrue(task.executor().test());
+        assertEquals(PackCheck.Result.ASK, task.getResult(), check::message);
+        assertTrue(check.message().contains("SHA-256"));
+        assertFalse(game.launching());
+        assertFalse(check.pending());
+        int failedAt = requests.get();
+        responses.clear();
+        var calls = new AtomicInteger();
+        var decision = new PackStartup.Decision(false, retry -> {
+            assertFalse(retry);
+            assertEquals(PackCheck.Result.LAUNCH, assertDoesNotThrow(() -> check.run(retry).run()));
+            assertTrue(game.launching());
+            assertEquals(previous, assertDoesNotThrow(() -> Files.readString(config)));
+            assertDoesNotThrow(() -> startLocalClient(game, instance.getRunDirectory(), id));
+            calls.incrementAndGet();
+        });
+        try {
+            decision.accept();
+            decision.accept();
+            assertEquals(1, calls.get());
+            assertEquals(failedAt, requests.get());
+        } finally {
+            game.release();
+        }
+        publishRevision(main, 3, "third");
+        launchChannel(manager, id, main, 3, "third");
+    }
+
+    /// The original Server provider still owns its own remote manifest and override downloads.
+    @Test
+    void originalServerCompletion(@TempDir Path root) throws Exception {
+        var manager = registered(root);
+        var instance = manager.getGameRepository().getInstance(new GameInstanceID("Test"));
+        var check = new PackCheck(instance, manager, () -> fail(), new PackGame());
+        assertFalse(check.managed());
+        String api = main.resolve("/original").toString();
+        var original = new ServerModpackManifest("Original", "", "1", "", api, List.of(), List.of());
+        var config = instance.getModpackConfigurationFile();
+        JsonUtils.writeToJsonFile(config, new ModpackConfiguration<>(original, "Server", "Original", "1", List.of()));
+        byte[] data = "original".getBytes(StandardCharsets.UTF_8);
+        responses.put("/original/overrides/note.txt", data);
+        responses.put("/original/server-manifest.json", """
+                {"name":"Original","version":"2","fileApi":"%s","addons":[],
+                 "files":[{"path":"note.txt","hash":"%s"}]}
+                """.formatted(api, DigestUtils.digestToString("SHA-256", data)).getBytes(StandardCharsets.UTF_8));
+        assertFalse(check.managed());
+        assertNull(ModpackHelper.getProviderByType("YanyugeServer"));
+        var provider = Objects.requireNonNull(ModpackHelper.getProviderByType("Server"));
+        assertSame(ServerModpackProvider.INSTANCE, provider);
+        // The upstream task creates its manifest request in preExecute, which requires the executor.
+        var executor = provider.createCompletionTask(manager, instance).executor();
+        executor.addTaskListener(new TaskListener() {
+            /// Route upstream GET and file tasks to the fixture cache without changing the global singleton.
+            @Override
+            public void onReady(Task<?> task) {
+                if (task instanceof FetchTask<?> fetch)
+                    fetch.setCacheRepository(manager.getCacheRepository());
+            }
+        });
+        if (!executor.test())
+            throw new AssertionError("Original Server completion failed", executor.getException());
+        assertEquals(2, requests.get());
+        assertEquals("original", Files.readString(instance.getRunDirectory().resolve("note.txt")));
+        var loaded = JsonUtils.fromJsonFile(config, ModpackConfiguration.typeOf(ServerModpackManifest.class));
+        assertEquals("Server", loaded.getType());
+        assertEquals("2", loaded.getManifest().getVersion());
+        assertFalse(check.managed());
+        assertTrue(Files.notExists(instance.getInstanceRoot().resolve(".hmcl/state/yanyuge-pack")));
+    }
+
+    /// Hold the body open after one chunk. Cancellation must stop both asset and nested pack reads.
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void cancelBlockedDownload(boolean install, @TempDir Path root) throws Exception {
+        var manager = target(root);
+        publishFile("mods/optional.jar");
+        var release = new CountDownLatch(1);
+        var received = new CountDownLatch(1);
+        var stopped = new CountDownLatch(1);
+        var transfers = new AtomicInteger();
+        server.createContext("/main/files/mod", exchange -> {
+            try (exchange) {
+                transfers.incrementAndGet();
+                exchange.sendResponseHeaders(200, 7);
+                var output = exchange.getResponseBody();
+                output.write("fix".getBytes(StandardCharsets.UTF_8));
+                output.flush();
+                try {
+                    release.await(20, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                output.write("ture".getBytes(StandardCharsets.UTF_8));
+            }
+        });
+        Path asset = root.resolve("asset.bin");
+        Task<?> task;
+        if (install) {
+            task = installer(manager).install(main);
+        } else {
+            var fetch = new FileDownloadTask(main.resolve("files/mod").toString(), asset);
+            fetch.setCacheRepository(manager.getCacheRepository());
+            task = fetch;
+        }
+        var launches = new AtomicInteger();
+        var executor = task.thenRunAsync(launches::incrementAndGet).executor();
+        var progress = new PackProgress(executor);
+        executor.addTaskListener(new TaskListener() {
+            /// Only cancel once the actual transfer has delivered the first bytes.
+            @Override
+            public void onTaskProgress(Task<?> current, double fraction) {
+                if ((install ? PackDownloads.isTransfer(current) : current == task) && fraction > 0 && fraction < 1)
+                    received.countDown();
+            }
+
+            /// Wait for all cleanup, not just the cancellation flag.
+            @Override
+            public void onStop(boolean success, TaskExecutor finished) {
+                stopped.countDown();
+            }
+        });
+        executor.start();
+        try {
+            assertTrue(received.await(10, TimeUnit.SECONDS));
+            // Allow the read loop to block waiting for the missing bytes.
+            assertFalse(stopped.await(150, TimeUnit.MILLISECONDS));
+            progress.cancel();
+            assertTrue(executor.isCancelled());
+            if (Schedulers.io() instanceof UnboundedExecutorService pool && pool.isVirtual())
+                assertTrue(stopped.await(3, TimeUnit.SECONDS), "Download blocked until server resumed");
+        } finally {
+            release.countDown();
+            assertTrue(stopped.await(10, TimeUnit.SECONDS));
+        }
+        assertInstanceOf(CancellationException.class, executor.getException());
+        assertEquals(1, transfers.get());
+        assertEquals(0, launches.get());
+        assertTrue(Files.notExists(asset));
+        assertTrue(Files.notExists(root.resolve("versions/Test")));
+        try (var paths = Files.list(root)) {
+            assertFalse(paths.anyMatch(path -> path.getFileName().toString().startsWith(".yanyuge-install-")));
+        }
+    }
+
+    /// A cancelled check never offers the old version or proceeds to game admission.
+    @Test
+    void cancelledCheck(@TempDir Path root) throws Exception {
+        var manager = registered(root);
+        var instance = manager.getGameRepository().getInstance(new GameInstanceID("Test"));
+        var check = new PackCheck(instance, manager, () -> {
+            throw new CancellationException();
+        }, new PackGame());
+        assertEquals(PackCheck.Result.CANCEL, check.run(true).run());
+        assertEquals(0, requests.get());
+    }
+
+    /// A trusted but unusable baseline cannot be launched after a failed update.
+    @Test
+    void brokenRequired(@TempDir Path root) throws Exception {
+        var manager = registered(root);
+        var instance = manager.getGameRepository().getInstance(new GameInstanceID("Test"));
+        publishFile("mods/required.jar");
+        String json = new String(responses.get("/main/manifest.json"), StandardCharsets.UTF_8);
+        publish(main, json.replace("false", "true"));
+        new PackSubscriptions(instance, trust).saveInstalled(client.fetch(main));
+        responses.clear();
+        var check = new PackCheck(instance, manager, () -> trust, new PackGame());
+        assertEquals(PackCheck.Result.REPAIR, check.run(true).run());
+    }
+}

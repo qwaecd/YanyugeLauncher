@@ -8,14 +8,11 @@ import javafx.beans.binding.BooleanBinding;
 import javafx.beans.property.*;
 import javafx.beans.value.ObservableBooleanValue;
 import org.jackhuang.hmcl.Metadata;
-import org.jackhuang.hmcl.util.io.NetworkUtils;
-import org.jackhuang.hmcl.util.versioning.VersionNumber;
 import org.jetbrains.annotations.Nullable;
+import xin.yanyuge.launcher.LauncherUpdates;
 
 import java.io.IOException;
-import java.util.LinkedHashMap;
 
-import static org.jackhuang.hmcl.setting.SettingsManager.settings;
 import static org.jackhuang.hmcl.util.Lang.*;
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
@@ -24,26 +21,19 @@ public final class UpdateChecker {
     }
 
     private static final ObjectProperty<RemoteVersion> latestVersion = new SimpleObjectProperty<>();
+    /// Only advertise newer stable team releases.
     private static final BooleanBinding outdated = Bindings.createBooleanBinding(
             () -> {
-                RemoteVersion latest = latestVersion.get();
-                if (latest == null || isDevelopmentVersion(Metadata.VERSION)) {
-                    return false;
-                } else if (latest.force()
-                        || Metadata.isNightly()
-                        || latest.channel() == UpdateChannel.NIGHTLY
-                        || latest.channel() != UpdateChannel.getChannel()) {
-                    return !latest.version().equals(Metadata.VERSION);
-                } else {
-                    return VersionNumber.compare(Metadata.VERSION, latest.version()) < 0;
-                }
+                @Nullable RemoteVersion latest = latestVersion.get();
+                return latest != null && LauncherUpdates.newer(Metadata.VERSION, latest);
             },
             latestVersion);
     private static final ReadOnlyBooleanWrapper checkingUpdate = new ReadOnlyBooleanWrapper(false);
     private static final ReadOnlyObjectWrapper<@Nullable Throwable> error = new ReadOnlyObjectWrapper<>();
 
+    /// Leave shared HMCL preview preferences untouched.
     public static void init() {
-        requestCheckUpdate(UpdateChannel.getChannel(), settings().acceptPreviewUpdateProperty().get());
+        requestCheckUpdate(UpdateChannel.getChannel(), false);
     }
 
     public static RemoteVersion getLatestVersion() {
@@ -74,22 +64,13 @@ public final class UpdateChecker {
         return error.getReadOnlyProperty();
     }
 
-    private static RemoteVersion checkUpdate(UpdateChannel channel, boolean preview) throws IOException {
+    /// Check the installed signature before contacting the fixed stable endpoint.
+    private static RemoteVersion checkUpdate() throws IOException, InterruptedException {
         if (!IntegrityChecker.DISABLE_SELF_INTEGRITY_CHECK && !IntegrityChecker.isSelfVerified()) {
             throw new SelfVerificationException();
         }
 
-        var query = new LinkedHashMap<String, String>();
-        query.put("version", Metadata.VERSION);
-        query.put("channel", preview ? channel.channelName + "-preview" : channel.channelName);
-
-        String url = NetworkUtils.withQuery(Metadata.HMCL_UPDATE_URL, query);
-        return RemoteVersion.fetch(channel, preview, url);
-    }
-
-    private static boolean isDevelopmentVersion(String version) {
-        return version.contains("@") || // eg. @develop@
-                version.contains("SNAPSHOT"); // eg. 3.5.SNAPSHOT
+        return LauncherUpdates.fetch();
     }
 
     /// Only check the configured team stable channel for release builds.
@@ -111,18 +92,18 @@ public final class UpdateChecker {
             checkingUpdate.set(true);
 
             thread(() -> {
-                RemoteVersion result = null;
-                Throwable t = null;
+                @Nullable RemoteVersion result = null;
+                @Nullable Throwable t = null;
                 try {
-                    result = checkUpdate(channel, preview);
+                    result = checkUpdate();
                     LOG.info("Latest version (" + channel + ", preview=" + preview + ") is " + result);
                 } catch (Throwable e) {
                     t = e;
                     LOG.warning("Failed to check for update", e);
                 }
-                Throwable throwable = t;
+                @Nullable Throwable throwable = t;
 
-                RemoteVersion finalResult = result;
+                @Nullable RemoteVersion finalResult = result;
                 Platform.runLater(() -> {
                     if (throwable != null) {
                         latestVersion.set(null);
