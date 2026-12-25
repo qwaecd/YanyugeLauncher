@@ -1,6 +1,6 @@
 # pack-publisher
 
-独立的 Minecraft 整合包发布工具，首期面向 Yanyuge Server Pack v1。当前 P5 支持配置检查、扫描、平台匹配、签名构建、版本差异和独立复验。不会上传或部署。
+独立的 Minecraft 整合包发布工具，首期面向 Yanyuge Server Pack v1。支持配置、扫描、平台匹配、签名构建、版本差异、独立复验、本地与 COS 增量发布。只有显式执行 publish 才会写入目标。
 
 ## 构建和测试
 
@@ -58,6 +58,22 @@ java -jar $jar verify --target staging --json
 java -jar $jar diff --target staging --json
 ```
 
-两项检查均不写入项目，无需私钥或游戏输入。verify 默认只检查本地产物，显式 `--remote` 还会下载公开元数据及各文件来源。diff 对比最后可信历史，新增托管体积按摘要去重。baseline 为 NONE 表示没有符合条件的本地历史，无法据此判断线上是否已有发布。当前命令不会登记发布成功。
+两项检查均不写入项目，无需私钥或游戏输入。verify 默认只检查本地产物，显式 `--remote` 还会下载公开元数据及各文件来源。diff 对比最后可信历史，新增托管体积按摘要去重。baseline 为 NONE 表示没有符合条件的本地历史，无法据此判断线上是否已有发布。inspect dist/staging 可在没有项目时离线预览，默认不验证签名。
+
+## 发布与恢复
+
+确认可读取目标后运行预演。正式发布前检查分发授权、存储路径和签名绑定的公开地址。不同机器向同一目标操作时须协调为单发布者。
+
+~~~powershell
+java -jar $jar publish --target staging --dry-run --json
+# 仅在获得该目标写入授权后执行下一条
+java -jar $jar publish --target staging --json
+java -jar $jar status --target staging --json
+~~~
+
+模板使用本地 staging/main 和存储复验。STORED 已占用序号，PUBLISHED 表示公开复验通过。退出 10 请检查公开访问并重试原产物。事务中断保留 .publisher 和原候选，按 docs recovery 核对后重试。详见 docs storage/cos、docs publishing。
+
+默认测试使用合成数据。仅在获准向独立开发桶写入时设置 PUBLISHER_TEST_BUCKET、PUBLISHER_TEST_REGION、COS_SECRET_ID、COS_SECRET_KEY，可选 COS_SESSION_TOKEN，运行 `.\gradlew.bat :publisher-cli:cosIntegration`。任务在 publisher-integration/ 下随机生成前缀，保留测试对象且不改变权限。
+若该前缀允许匿名读取，设置 `PUBLISHER_TEST_PUBLIC=true`，强制验证首次公开发布、幂等重试、第二版从 STORED 升级到 PUBLISHED、status 及 verify --remote。此模式会输出 Public fixture 后跟公开目录和临时验签公钥，供玩家端测试使用。
 
 详见[配置](../../docs/yanyuge/server-pack/publisher/configuration.md)、[命令](../../docs/yanyuge/server-pack/publisher/commands.md)和[实施计划](../../docs/yanyuge/server-pack/publisher/implementation-plan.md)。

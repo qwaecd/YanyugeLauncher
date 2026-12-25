@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- 整合包发布 CLI 完成 P6–P8，支持本地与 COS 增量发布、签名快照检查、发布恢复和公开复验，补齐单 JAR 中文指南和玩家端多版本互操作测试。
+
 - [整合包发布 CLI P5](tools/pack-publisher/README.md) 支持按订阅地址管理序号、复用已签名候选、复验历史、只读 diff 和 verify。尚未接入上传和实际发布。
 
 - [整合包发布 CLI P2](tools/pack-publisher/README.md) 支持离线扫描、Mod 身份及策略检查，生成带摘要、排除原因和阻塞项的本地报告。

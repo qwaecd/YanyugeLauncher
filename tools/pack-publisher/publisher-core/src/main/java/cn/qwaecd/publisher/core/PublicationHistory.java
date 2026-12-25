@@ -112,6 +112,22 @@ public final class PublicationHistory {
         return new Baseline(used, published);
     }
 
+    /// 目标已有成功记录时拒绝把丢失的元数据当作空站点。
+    boolean recorded(String target, String storage) throws IOException, SignatureException {
+        Path root = work.resolve("history").resolve(key);
+        if (Files.notExists(root, NOFOLLOW_LINKS))
+            return false;
+        ScanPaths.check(root);
+        try (var directories = Files.newDirectoryStream(root, "revision-*")) {
+            for (Path dir : directories) {
+                var targets = metadata(dir.resolve("publication.json")).getAsJsonObject("targets");
+                if (targets.has(target) && targets.getAsJsonObject(target).has(storage))
+                    return true;
+            }
+        }
+        return false;
+    }
+
     /// 元数据有界读取，禁止跨链接。
     private static JsonObject metadata(Path file) throws IOException, SignatureException {
         return JsonParser.parseString(new String(SnapshotBuilder.read(file, 1024 * 1024), UTF_8)).getAsJsonObject();

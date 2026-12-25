@@ -33,6 +33,128 @@ class PublisherTest {
     @TempDir
     Path dir;
 
+    /// 真实签名的多版本本地发布，覆盖只读预演、锁、内容复用、回滚及元数据丢失。
+    @Test
+    void localPublication() throws Exception {
+        Path file = template();
+        client(dir);
+        invoke(0, "keygen", "--output", dir.resolve("keys").toString());
+        Files.writeString(file, Files.readString(file).replace("private_key_env = \"PACK_PRIVATE_KEY_PATH\"",
+                "private_key_file = \"keys/private-key.pem\""));
+        String project = file.toString();
+        invoke(0, "build", "--config", project, "--no-external");
+        Path candidate = dir.resolve("dist/staging");
+        assertEquals("UNVERIFIED", invoke(0, "inspect", candidate.toString()).getAsJsonObject("data").get("signature").getAsString());
+        invoke(0, "inspect", candidate.toString(), "--public-key", dir.resolve("keys/public-key.pem").toString(),
+                "--public-url", "https://packs.example.com/main/");
+        invoke(6, "inspect", candidate.toString(), "--public-key", dir.resolve("keys/public-key.pem").toString(),
+                "--public-url", "https://packs.example.com/other/");
+        Path site = dir.resolve("staging/main");
+        var plan = invoke(0, "publish", "--dry-run", "--config", project).getAsJsonObject("data");
+        assertEquals(2, plan.get("uploadObjects").getAsInt());
+        assertFalse(Files.exists(site));
+        assertFalse(Files.exists(dir.resolve(".publisher/transactions")));
+        assertFalse(Files.exists(dir.resolve(".publisher/history")));
+        try (var channel = FileChannel.open(dir.resolve(".publisher/work.lock"), StandardOpenOption.WRITE);
+             var lock = channel.lock()) {
+            invoke(12, "publish", "--config", project);
+        }
+        assertEquals("STORED", invoke(0, "publish", "--config", project).getAsJsonObject("data").get("state").getAsString());
+        assertEquals(0, invoke(0, "publish", "--config", project).getAsJsonObject("data").get("uploadObjects").getAsInt());
+        Path config = dir.resolve("client/config/中文/test.toml");
+        for (int i = 2; i <= 4; i++) {
+            Files.writeString(config, "example = " + (i == 4 ? 1 : i));
+            invoke(0, "build", "--no-external", "--config", project);
+            var data = invoke(0, "publish", "--config", project).getAsJsonObject("data");
+            assertEquals(i, data.get("revision").getAsInt());
+            assertEquals(i == 4 ? 0 : 1, data.get("uploadObjects").getAsInt());
+            assertEquals(-1, Files.mismatch(candidate.resolve("manifest.json"), site.resolve("manifest.json")));
+        }
+        Files.delete(site.resolve("manifest.json.sig"));
+        invoke(6, "publish", "--config", project);
+        Files.delete(site.resolve("manifest.json"));
+        invoke(7, "publish", "--config", project);
+    }
+
+    /// 只有显式任务才会选择此测试。真实桶使用唯一前缀，所有输入均合成。
+    @Test
+    @org.junit.jupiter.api.Tag("cos")
+    void cosIntegration() throws Exception {
+        String bucket = java.util.Objects.requireNonNull(System.getenv("PUBLISHER_TEST_BUCKET"));
+        String region = java.util.Objects.requireNonNull(System.getenv("PUBLISHER_TEST_REGION"));
+        assertTrue(bucket.matches("[a-z0-9-]+-[0-9]+") && region.matches("[a-z0-9-]+"));
+        String prefix = "publisher-integration/" + java.util.UUID.randomUUID() + "/";
+        System.out.println("COS prefix " + prefix);
+        Path file = template();
+        client(dir);
+        Files.write(dir.resolve("client/config/large.bin"), new byte[6 << 20]);
+        String anchor = invoke(0, "keygen", "--output", dir.resolve("keys").toString())
+                .getAsJsonObject("data").get("publicKey").getAsString();
+        boolean requirePublic = Boolean.parseBoolean(System.getenv("PUBLISHER_TEST_PUBLIC"));
+        String url = "https://" + bucket + ".cos." + region + ".myqcloud.com/" + prefix;
+        String config = Files.readString(file).replace("private_key_env = \"PACK_PRIVATE_KEY_PATH\"",
+                "private_key_file = \"keys/private-key.pem\"").replace("https://packs.example.com/main/", url)
+                .replace("\"main/\"", "\"" + prefix + "\"").replace("storage = \"local\"", "storage = \"dev\"")
+                + "\n[storage.dev]\ntype=\"cos\"\nbucket=\"" + bucket + "\"\nregion=\"" + region
+                + "\"\n[storage.dev.credentials]\nsecret_id_env=\"COS_SECRET_ID\"\nsecret_key_env=\"COS_SECRET_KEY\"\n"
+                + (System.getenv("COS_SESSION_TOKEN") == null ? "" : "session_token_env=\"COS_SESSION_TOKEN\"\n");
+        if (requirePublic)
+            Files.writeString(file, config.replace("verification = \"storage\"", "verification = \"public\""));
+        else
+            Files.writeString(file, config);
+        String project = file.toString();
+        invoke(0, "build", "--config", project, "--no-external");
+        assertEquals(3, realPublish(file, "--dry-run").get("uploadObjects").getAsInt());
+        var first = realPublish(file);
+        assertEquals(3, first.get("uploadObjects").getAsInt());
+        if (requirePublic) {
+            assertEquals("PUBLISHED", first.get("state").getAsString());
+            invoke(0, "verify", "--remote", "--config", project);
+        }
+        assertEquals(3, realPublish(file).get("skipObjects").getAsInt());
+        Files.writeString(file, config);
+        Files.writeString(dir.resolve("client/config/中文/test.toml"), "example = 2");
+        invoke(0, "build", "--config", project, "--no-external");
+        assertEquals(1, realPublish(file).get("uploadObjects").getAsInt());
+        Files.writeString(file, config.replace("verification = \"storage\"", "verification = \"public\"")
+                + "\n[upload]\nverification=\"full\"\n");
+        var last = realPublish(file);
+        assertEquals(3, last.get("skipObjects").getAsInt());
+        var status = invoke(0, "status", "--config", project).getAsJsonObject("data");
+        assertEquals("SYNCED", status.get("storageState").getAsString());
+        System.out.println("Public " + status.get("publicState").getAsString());
+        if (requirePublic) {
+            assertEquals("PUBLISHED", last.get("state").getAsString());
+            assertEquals("SYNCED", status.get("publicState").getAsString());
+            assertEquals(2, status.get("publicRevision").getAsInt());
+            assertFalse(status.get("pendingTransaction").getAsBoolean());
+            var verified = invoke(0, "verify", "--remote", "--config", project).getAsJsonObject("data");
+            assertEquals(3, verified.get("remoteSourcesChecked").getAsInt());
+            // 仅输出合成项目的公开订阅地址和临时验签公钥，供独立玩家端测试使用。
+            System.out.println("Public fixture " + url + " " + anchor);
+        }
+    }
+
+    /// 使用实际发行 JAR，避免 SDK 资源遗漏被测试类路径掩盖。只输出白名单计数与状态。
+    private JsonObject realPublish(Path file, String @Unmodifiable ... options) throws Exception {
+        var args = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-jar", System.getProperty("publisher.jar"), "publish", "--config", file.toString(), "--json"));
+        args.addAll(List.of(options));
+        var process = new ProcessBuilder(args).directory(dir.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        try {
+            assertTrue(process.waitFor(180, TimeUnit.SECONDS));
+            assertTrue(process.exitValue() == 0 || process.exitValue() == 10, "CLI exit " + process.exitValue());
+            var data = JsonParser.parseString(new String(process.getInputStream().readAllBytes(), UTF_8))
+                    .getAsJsonObject().getAsJsonObject("data");
+            System.out.printf("%s revision=%d upload=%d skip=%d bytes=%d%n", data.get("state").getAsString(),
+                    data.get("revision").getAsLong(), data.get("uploadObjects").getAsInt(),
+                    data.get("skipObjects").getAsInt(), data.get("uploadBytes").getAsLong());
+            return data;
+        } finally {
+            process.destroyForcibly();
+        }
+    }
+
     /// 用实际 init 建立模板。
     private Path template() {
         Path file = dir.resolve("中文.toml");
@@ -348,6 +470,13 @@ class PublisherTest {
         assertTrue(launch(cwd).contains("docs agent-guide"));
         assertTrue(launch(cwd, "--version").contains(System.getProperty("publisher.version")));
         assertTrue(launch(cwd, "docs", "agent-guide").contains("操作指南"));
+        assertTrue(launch(cwd, "--help").contains("publish"));
+        assertTrue(launch(cwd, "docs", "--all").contains("STORED"));
+        try (var jar = new java.util.jar.JarFile(cwd.resolve("publisher.jar").toFile())) {
+            for (var path : List.of("com/qcloud/cos/COSClient.class", "META-INF/LICENSE", "META-INF/NOTICE",
+                    "META-INF/maven/com.qcloud/cos_api/pom.properties", "META-INF/services/org.slf4j.spi.SLF4JServiceProvider"))
+                assertNotNull(jar.getEntry(path), path);
+        }
         launch(cwd, "init");
         JsonObject result = JsonParser.parseString(launch(cwd, "config", "validate", "--json")).getAsJsonObject();
         assertTrue(result.get("success").getAsBoolean());

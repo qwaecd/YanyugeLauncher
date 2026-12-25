@@ -2,6 +2,8 @@
 
 ## 0.1.0（未发布）
 
+- P6–P8 新增 inspect、publish、status、本地与腾讯云 COS 存储、只读预演、增量上传、事务恢复、公开复验和离线中文文档。增加显式 COS 联调任务。
+
 - P5 新增历史复验、自动序号、候选与内容对象复用、NO_CHANGES、--allow-unchanged、diff 和 verify（含显式 --remote）。
 
 - P4 新增 Modrinth 和 CurseForge 精确匹配、离线来源缓存、快速构建和混合来源清单。

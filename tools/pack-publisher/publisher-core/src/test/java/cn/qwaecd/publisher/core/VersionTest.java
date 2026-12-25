@@ -2,6 +2,7 @@ package cn.qwaecd.publisher.core;
 
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Unmodifiable;
+import org.jetbrains.annotations.Nullable;
 
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.BeforeEach;
@@ -55,6 +56,101 @@ class VersionTest {
     private SnapshotChecks checks(BuildRequest job) throws Exception {
         return new SnapshotChecks(job.output(), job.work(), job.url(), keys, job.id(), job.minecraft(),
                 job.loader(), job.loaderVersion());
+    }
+
+    /// 可精确模拟单个对象写入失败，并记录已完成对象。
+    @NotNullByDefault
+    private static final class Store implements StorageBackend {
+        /// 远端内容。
+        final Map<String, byte[]> data = new java.util.concurrent.ConcurrentHashMap<>();
+        /// 拒绝写入的前缀。
+        String fail = "none";
+
+        /// 模拟不提供摘要的目录。
+        public @Nullable Stat stat(String key) {
+            return data.containsKey(key) ? new Stat(data.get(key).length, null) : null;
+        }
+
+        /// 以独立流读取。
+        public java.io.InputStream read(String key) {
+            return new java.io.ByteArrayInputStream(data.get(key));
+        }
+
+        /// 允许模拟上传或提交中断。
+        public void put(String key, Path source, String hash) throws IOException {
+            if (key.equals(fail) || key.startsWith(fail + "/"))
+                throw new IOException();
+            data.put(key, Files.readAllBytes(source));
+        }
+
+        /// 支持单文件替换。
+        public Capabilities capabilities() {
+            return new Capabilities(false, true);
+        }
+
+        /// 无连接资源。
+        public void close() {}
+    }
+
+    /// 已知中断可恢复，外部改动和不同目的地不可覆盖。
+    @Test
+    void transaction() throws Exception {
+        var site = new Store();
+        var job = request("dev", 0, "v1");
+        SnapshotBuilder.build(job, Map.of());
+        var service = new Publication(job.output(), job.work(), "dev", "local", "site", url, keys, true, true, 2);
+        site.fail = "files";
+        assertThrows(IOException.class, () -> service.run(site, checks(job), false, false));
+        assertTrue(site.data.isEmpty());
+        site.fail = "manifest.json";
+        assertThrows(IOException.class, () -> service.run(site, checks(job), false, false));
+        assertTrue(site.data.containsKey("manifest.json.sig"));
+        assertThrows(VersionConflict.class, () -> SnapshotBuilder.build(job, Map.of()));
+        var other = new Publication(job.output(), job.work(), "dev", "local", "other", url, keys, true, true, 1);
+        assertThrows(VersionConflict.class, () -> other.run(site, checks(job), false, false));
+        site.fail = "none";
+        site.data.put("manifest.json", new byte[]{1});
+        assertThrows(VersionConflict.class, () -> service.run(site, checks(job), false, false));
+        site.data.remove("manifest.json");
+        assertTrue(service.run(site, checks(job), false, false).get("recovering").getAsBoolean());
+        String object = site.data.keySet().stream().filter(k -> k.startsWith("files/")).findFirst().orElseThrow();
+        site.data.put(object, new byte[3]);
+        assertEquals(1, service.run(site, checks(job), false, false).get("uploadObjects").getAsInt());
+        SnapshotBuilder.build(request("dev", 0, "v2"), Map.of());
+        site.fail = "manifest.json";
+        assertThrows(IOException.class, () -> service.run(site, checks(job), false, false));
+        site.fail = "none";
+        assertTrue(service.run(site, checks(job), false, false).get("recovering").getAsBoolean());
+        assertEquals(2, MetadataPair.read(site).verified(keys, url).revision());
+    }
+
+    /// 匿名地址延迟，先保留 STORED，重试原清单升级为 PUBLISHED。
+    @Test
+    void publicRetry() throws Exception {
+        var site = new Store();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        url = "http://127.0.0.1:" + server.getAddress().getPort() + "/pack/";
+        server.start();
+        try {
+            var job = request("dev", 0, "v1");
+            SnapshotBuilder.build(job, Map.of());
+            var service = new Publication(job.output(), job.work(), "dev", "local", "site", url, keys, false, false, 1);
+            assertTrue(service.run(site, checks(job), false, false).get("publicPending").getAsBoolean());
+            assertEquals("STORED", checks(job).diff(true).baseline());
+            assertEquals("NONE", checks(job).diff(false).baseline());
+            server.createContext("/pack/", exchange -> {
+                byte[] bytes = site.data.get(exchange.getRequestURI().getPath().substring(6));
+                exchange.sendResponseHeaders(200, bytes.length);
+                try (var out = exchange.getResponseBody()) {
+                    out.write(bytes);
+                }
+            });
+            assertEquals("PUBLISHED", service.run(site, checks(job), false, false).get("state").getAsString());
+            assertEquals("SYNCED", service.run(site, checks(job), true, true).get("publicState").getAsString());
+            assertEquals("PUBLISHED", checks(job).diff(false).baseline());
+        } finally {
+            server.stop(0);
+        }
     }
 
     /// 未发布重建不消耗序号；手动跳号、覆盖阻塞和同址跨目标中转。

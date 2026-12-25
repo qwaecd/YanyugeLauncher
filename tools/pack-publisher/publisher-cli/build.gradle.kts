@@ -26,7 +26,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 tasks.test {
-    useJUnitPlatform()
+    useJUnitPlatform { excludeTags("cos") }
     val jar = tasks.shadowJar.flatMap { it.archiveFile }
     inputs.file(jar)
     systemProperty("publisher.jar", jar.get().asFile.absolutePath)
@@ -38,7 +38,27 @@ tasks.shadowJar {
     destinationDirectory.set(rootProject.layout.buildDirectory.dir("libs"))
     manifest.attributes("Main-Class" to "cn.qwaecd.publisher.cli.Publisher",
         "Implementation-Version" to project.version)
+    exclude("META-INF/*.SF", "META-INF/*.RSA", "META-INF/*.DSA")
+    filesMatching("META-INF/services/**") { duplicatesStrategy = DuplicatesStrategy.INCLUDE }
+    // 同名许可与声明在发行物中依次保留。
+    listOf("META-INF/LICENSE", "META-INF/LICENSE.txt", "META-INF/NOTICE", "META-INF/NOTICE.txt",
+        "LICENSE", "NOTICE").forEach { resource ->
+        filesMatching(resource) { duplicatesStrategy = DuplicatesStrategy.INCLUDE }
+        append(resource)
+    }
     mergeServiceFiles()
+}
+
+tasks.register<Test>("cosIntegration") {
+    description = "显式使用授权的 COS 开发桶，在新前缀写入合成对象"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform { includeTags("cos") }
+    val jar = tasks.shadowJar.flatMap { it.archiveFile }
+    inputs.file(jar)
+    systemProperty("publisher.jar", jar.get().asFile.absolutePath)
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
 }
 
 tasks.assemble {

@@ -1,7 +1,11 @@
 # Agent 操作指南
 
-先用 --version 和 config validate --json 确认工具与项目，必要时用 config show --json 查看脱敏配置。仅在明确需要新项目时执行 init。
-检查授权后运行 scan --offline --json 或明确允许联网的 scan --json。检查退出码、warnings、errors 和 data.report，复核未知 JAR、私有路径、Mod 冲突与回退文件的分发许可。
-获得签名授权且配置了可信密钥后，可用 build --no-external --json 生成离线候选，或按项目设置匹配外部来源。检查 success、verified、目标、序号和报告。
-NO_CHANGES 表示复用原签名快照。用 verify --json 独立检查落盘产物，diff --json 对比最后可信历史。若 baseline 为 NONE，不得假定远端为空。
-仅在确认联网授权后使用 verify --remote --json 核对已上线内容。构建不会上传。当前未提供 publish 或恢复命令。文档不授予密钥生成、生产签名或发布权限。
+在项目目录内用 Java 17 运行发行 JAR，以下省略 java -jar pack-publisher-0.1.0.jar。每步检查退出码、success、warnings 和 errors，失败时停止依赖该结果的后续操作。文档不授予联网、签名、部署或生产操作权限。
+
+1. 先执行 --version、config validate --json，按需用 config show --json 核对目标。配置缺失时仅在获准创建项目后运行 init。不要在命令行、聊天、报告中传递密钥。
+2. scan --offline --json 写入工作报告。联网匹配须已有授权。查看 data.report、阻塞项、可选 ID、未知 JAR、回退及分发许可。修复后重扫，必要时用 --strict。
+3. 确认输入、序号、订阅目录和签名授权。build --target staging --no-external --json 创建候选并复验，全部自托管须有分发权。需平台匹配时去掉 --no-external。NO_CHANGES 复用原件。检查 verified、revision 和报告。
+4. verify --target staging --json 和 diff --target staging --json 只读检查落盘文件和历史。baseline 为 NONE 不能证明远端为空。
+5. 确认允许访问指定后端后运行 publish --target staging --dry-run --json。核对对象数、上传体积和目标。确认单发布者及该目标明确写入授权，再单独执行 publish --target staging --json。不要自动从预演推进正式发布。
+6. storage 目标要求 STORED，public 目标要求 PUBLISHED。status --target staging --json 只读查询存储和公开元数据。获准访问外部平台后可用 verify --remote --json 完整下载复验。
+7. 退出 6 或 7 停止并核对签名及序号。8 或 9 检查连接或权限。10 保留原候选重试公开复验。11 依照 docs recovery 核对现场。12 等待工作锁释放。不要擅自删锁、清历史、重签、改桶权限或切换生产目标。

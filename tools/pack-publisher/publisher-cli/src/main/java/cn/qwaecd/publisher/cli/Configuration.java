@@ -196,7 +196,7 @@ final class Configuration {
         }
         if (raw instanceof Long n && (name.equals("config_version") && n != 1
                 || key.startsWith("sources.") && (n < 0 || n > Integer.MAX_VALUE)
-                || key.startsWith("upload.") && (n > Integer.MAX_VALUE || n < (name.equals("max_retries") ? 0 : 1))))
+                || key.startsWith("upload.") && (n > (name.endsWith("timeout_seconds") ? Integer.MAX_VALUE / 1000 : Integer.MAX_VALUE) || n < (name.equals("max_retries") ? 0 : 1))))
             error(key, "数值超出范围");
         if (raw instanceof TomlArray array) {
             @Unmodifiable List<Object> items = List.copyOf(array.toList());
@@ -340,7 +340,7 @@ final class Configuration {
     }
 
     /// 保留原始 URL 拼写，仅开发模式允许指定端口的 IPv4 回环地址。
-    private static boolean directory(String text, boolean development) {
+    static boolean directory(String text, boolean development) {
         try {
             URI uri = URI.create(text);
             return uri.getHost() != null && uri.getRawUserInfo() == null && uri.getRawQuery() == null

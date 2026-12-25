@@ -45,6 +45,8 @@ public final class Publisher {
 
     /// 离线主题白名单，禁止按输入任意读取类路径。
     private static final @Unmodifiable List<String> TOPICS = List.of(
+            "index", "quick-start", "config", "filters", "mods", "sources", "signing", "storage/local", "storage/cos",
+            "publishing", "recovery", "commands/publish", "commands/status", "commands/inspect",
             "agent-guide", "commands/init", "commands/config", "commands/scan", "commands/build", "commands/keygen", "commands/verify", "commands/diff", "config-schema", "json");
 
     /// 计时起点。
@@ -122,10 +124,22 @@ public final class Publisher {
         build.addOption(OptionSpec.builder("--allow-unchanged").description("即使业务内容相同也生成新候选").build());
         build.addOption(OptionSpec.builder("--fast").description("按路径、大小和修改时间复用摘要").build());
         root.addSubcommand("build", build);
-        for (String name : List.of("verify", "diff")) {
-            CommandSpec check = spec(name, name.equals("verify") ? "独立复验目标签名和对象" : "离线对比已验证发布历史");
+        CommandSpec inspect = spec("inspect", "离线查看清单，提供公钥和订阅目录时验签");
+        inspect.addPositional(PositionalParamSpec.builder().index("0").type(String.class).paramLabel("<目录>").build());
+        inspect.addOption(OptionSpec.builder("--public-key").type(String.class).description("可信公钥文件").build());
+        inspect.addOption(OptionSpec.builder("--public-url").type(String.class).description("签名绑定的公开目录").build());
+        root.addSubcommand("inspect", inspect);
+        for (String name : List.of("verify", "diff", "publish", "status")) {
+            CommandSpec check = spec(name, switch (name) {
+                case "publish" -> "发布已有签名产物，或继续同一事务";
+                case "status" -> "只读检查本地、存储和公开地址";
+                case "verify" -> "独立复验目标签名和对象";
+                default -> "离线对比已验证发布历史";
+            });
             check.addOption(OptionSpec.builder("--target").type(String.class).paramLabel("<目标>").description("选择项目目标").build());
             check.addOption(OptionSpec.builder("--output").type(String.class).paramLabel("<目录>").description("覆盖输出根目录").build());
+            if (name.equals("publish"))
+                check.addOption(OptionSpec.builder("--dry-run").description("仅读取并计算上传计划").build());
             if (name.equals("verify"))
                 check.addOption(OptionSpec.builder("--remote").description("额外下载并核对公开元数据和所有来源").build());
             root.addSubcommand(name, check);
@@ -188,6 +202,19 @@ public final class Publisher {
                     return finish(6, "KEYGEN_FAILED", null, List.of("密钥生成失败，请检查目录权限和已有文件"));
                 }
             }
+            if (command.equals("inspect")) {
+                @Nullable String url = flags.get("--public-url");
+                @Nullable String key = flags.get("--public-key");
+                if ((key == null) != (url == null) || url != null && !Configuration.directory(url, true))
+                    return invalid();
+                try {
+                    return success(cn.qwaecd.publisher.core.SnapshotChecks.inspect(
+                            Path.of(parsed.matchedPositionalValue(0, "")).toAbsolutePath().normalize(),
+                            key == null ? null : Path.of(key).toAbsolutePath().normalize(), url));
+                } catch (IOException | java.security.GeneralSecurityException e) {
+                    return finish(6, "INSPECT_FAILED", null, List.of("无法读取清单或签名验证失败"));
+                }
+            }
             if (command.equals("docs"))
                 return docs(parsed.matchedPositionalValue(0, ""), flags.containsKey("--all"));
             if (command.equals("config"))
@@ -205,7 +232,7 @@ public final class Publisher {
                     overrides.put(path, flags.get(option));
             });
             Configuration config = new Configuration();
-            boolean checking = command.equals("verify") || command.equals("diff");
+            boolean checking = List.of("verify", "diff", "status", "publish").contains(command);
             JsonObject result = config.load(file, overrides, checking);
             if (flags.containsKey("--refresh") && (flags.containsKey("--offline") || flags.containsKey("--no-external")))
                 return invalid();
@@ -216,7 +243,7 @@ public final class Publisher {
             if (!config.errors.isEmpty())
                 return finish(3, "CONFIG_INVALID", null, config.errors);
             if (checking)
-                return check(file, result, flags.containsKey("--remote"));
+                return check(file, result, flags.containsKey("--remote"), flags.containsKey("--dry-run"));
             if (command.equals("scan") || command.equals("build"))
                 return scan(file, result, flags);
             return success(command.equals("config show") ? Configuration.display(result) : Map.of("valid", true));
@@ -232,7 +259,7 @@ public final class Publisher {
     }
 
     /// 对已落盘的产物独立校验，完全绕过扫描、密钥环境变量和报告写入。
-    private int check(Path file, JsonObject config, boolean remote) {
+    private int check(Path file, JsonObject config, boolean remote, boolean dry) {
         boolean checkingNetwork = false;
         try {
             Path base = Objects.requireNonNull(file.getParent());
@@ -248,6 +275,8 @@ public final class Publisher {
                     game.get("minecraft").getAsString(), game.get("loader").getAsString(), game.get("loader_version").getAsString());
             if (command.equals("diff"))
                 return success(checks.diff(target.get("verification").getAsString().equals("storage")));
+            if (command.equals("publish") || command.equals("status"))
+                return publish(base, output, name, config, target, keys, checks, dry);
             checkingNetwork = remote;
             return success(checks.verify(remote));
         } catch (cn.qwaecd.publisher.core.VersionConflict e) {
@@ -259,6 +288,60 @@ public final class Publisher {
             if (checkingNetwork && e instanceof IOException)
                 return finish(8, "REMOTE_UNAVAILABLE", null, List.of("无法完整读取公开地址或文件来源"));
             return finish(6, "VERIFICATION_FAILED", null, List.of("请核对签名、公钥、订阅目录、历史和文件完整性"));
+        }
+    }
+
+    /// 按选择的目标建立连接，私钥及平台配置不参与存储操作。
+    private int publish(Path base, Path output, String name, JsonObject config, JsonObject target,
+                        List<java.security.PublicKey> keys, cn.qwaecd.publisher.core.SnapshotChecks checks, boolean dry)
+            throws InterruptedException, java.security.GeneralSecurityException, cn.qwaecd.publisher.core.VersionConflict {
+        String storage = target.get("storage").getAsString();
+        var connection = config.getAsJsonObject("storage").getAsJsonObject(storage);
+        var upload = config.getAsJsonObject("upload");
+        String prefix = target.get("prefix").getAsString();
+        try {
+            cn.qwaecd.publisher.core.StorageBackend backend;
+            String destination;
+            if (connection.get("type").getAsString().equals("local")) {
+                Path root = base.resolve(connection.get("root").getAsString()).normalize();
+                Path site = root.resolve(prefix).normalize();
+                for (Path protectedPath : List.of(output.getParent(), base.resolve(".publisher"),
+                        base.resolve(config.getAsJsonObject("input").get("root").getAsString()).normalize()))
+                    if (site.startsWith(protectedPath) || protectedPath.startsWith(site))
+                        return finish(3, "STORAGE_OVERLAP", null, List.of("发布目录必须独立于输入、产物和工作目录"));
+                backend = new cn.qwaecd.publisher.storage.LocalStorage(root, prefix);
+                destination = "local:" + site;
+            } else {
+                var credentials = connection.getAsJsonObject("credentials");
+                String bucket = connection.get("bucket").getAsString();
+                String region = connection.get("region").getAsString();
+                backend = cn.qwaecd.publisher.storage.CosStorage.open(bucket, region, prefix,
+                        credentials.get("secret_id_env").getAsString(), credentials.get("secret_key_env").getAsString(),
+                        credentials.has("session_token_env") ? credentials.get("session_token_env").getAsString() : null,
+                        upload.get("connect_timeout_seconds").getAsInt(), upload.get("request_timeout_seconds").getAsInt(),
+                        upload.get("max_retries").getAsInt(), upload.get("cache_max_age_seconds").getAsInt());
+                destination = "cos:" + region + "/" + bucket + "/" + prefix;
+            }
+            try (backend) {
+                var service = new cn.qwaecd.publisher.core.Publication(output, base.resolve(".publisher"), name,
+                        storage, storage + ":" + destination, target.get("public_url").getAsString(), List.copyOf(keys),
+                        target.get("verification").getAsString().equals("storage"),
+                        upload.get("verification").getAsString().equals("full"), upload.get("concurrency").getAsInt());
+                var data = service.run(backend, checks, command.equals("status"), dry);
+                if (data.has("publicPending"))
+                    return finish(10, "PUBLIC_PENDING", data, List.of("已存储，公开复验未通过。检查公开目录后重试同一产物"));
+                return success(data);
+            }
+        } catch (cn.qwaecd.publisher.core.VersionConflict e) {
+            throw e;
+        } catch (java.nio.channels.OverlappingFileLockException e) {
+            return finish(12, "WORK_LOCKED", null, List.of("工作目录已被占用"));
+        } catch (java.nio.file.AccessDeniedException e) {
+            return finish(9, "STORAGE_DENIED", null, List.of("检查存储凭据和访问权限"));
+        } catch (IllegalArgumentException e) {
+            return finish(3, "INVALID_STORAGE", null, List.of("检查前缀、桶名和地域"));
+        } catch (IOException e) {
+            return finish(8, "STORAGE_IO", null, List.of("存储或事务读写失败，请检查连接、目录和未完成事务"));
         }
     }
 
@@ -359,7 +442,7 @@ public final class Publisher {
             result.add("data", JSON.toJsonTree(data));
             result.add("warnings", JSON.toJsonTree(warnings));
             result.add("errors", JSON.toJsonTree(messages.stream()
-                    .map(m -> Map.of("code", code, "message", m, "retryable", false)).toList()));
+                    .map(m -> Map.of("code", code, "message", m, "retryable", exit == 10 || code.equals("STORAGE_IO"))).toList()));
             out.println(JSON.toJson(result));
         } else if (data != null) {
             if (unchanged)

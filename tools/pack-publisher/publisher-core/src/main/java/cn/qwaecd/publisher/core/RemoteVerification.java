@@ -34,6 +34,11 @@ final class RemoteVerification {
 
     /// 线上两份元数据必须与本地已验签字节完全一致，再完整下载所有引用对象。
     static int check(String url, SignedManifest manifest) throws IOException, InterruptedException, GeneralSecurityException {
+        return check(url, manifest, false);
+    }
+
+    /// 发布仅复验自托管内容，独立校验还包括外部平台。
+    static int check(String url, SignedManifest manifest, boolean hostedOnly) throws IOException, InterruptedException, GeneralSecurityException {
         var remote = new RemoteVerification();
         try {
             URI base = URI.create(url);
@@ -42,6 +47,8 @@ final class RemoteVerification {
             var checked = new HashSet<String>();
             for (var item : manifest.json().getAsJsonArray("files")) {
                 var file = item.getAsJsonObject();
+                if (hostedOnly && !SnapshotChecks.local(file))
+                    continue;
                 String hash = file.get("sha256").getAsString();
                 for (var link : file.getAsJsonArray("sources")) {
                     URI uri = base.resolve(link.getAsJsonObject().get("url").getAsString());
@@ -52,6 +59,44 @@ final class RemoteVerification {
             return checked.size();
         } finally {
             remote.timeouts.shutdownNow();
+        }
+    }
+
+    /// 状态查询可以独立验证与本地不同的线上版本。
+    static SignedManifest metadata(String url, java.util.List<java.security.PublicKey> keys)
+            throws IOException, InterruptedException, GeneralSecurityException {
+        var remote = new RemoteVerification();
+        try {
+            var base = URI.create(url);
+            return new MetadataPair(remote.bytes(base.resolve("manifest.json"), ManifestV1.LIMIT),
+                    remote.bytes(base.resolve("manifest.json.sig"), 64)).verified(keys, url);
+        } finally {
+            remote.timeouts.shutdownNow();
+        }
+    }
+
+    /// 有界读取公开元数据，拒绝重定向。
+    private byte @Unmodifiable [] bytes(URI uri, int limit) throws IOException, InterruptedException {
+        var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(8)).GET().build();
+        var response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+        try (var stream = response.body()) {
+            if (response.statusCode() != 200)
+                throw new IOException("HTTP_ERROR");
+            var timeout = timeouts.schedule(() -> {
+                try {
+                    stream.close();
+                } catch (IOException ignored) {
+                    // 由读取方报告。
+                }
+            }, 8, TimeUnit.SECONDS);
+            try {
+                var value = stream.readNBytes(limit + 1);
+                if (value.length > limit)
+                    throw new IOException("OVERSIZED_METADATA");
+                return value;
+            } finally {
+                timeout.cancel(false);
+            }
         }
     }
 

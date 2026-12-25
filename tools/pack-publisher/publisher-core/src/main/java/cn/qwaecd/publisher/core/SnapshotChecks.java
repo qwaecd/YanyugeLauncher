@@ -15,7 +15,7 @@ import java.util.*;
 @NotNullByDefault
 public final class SnapshotChecks {
     /// 当前目标的已验证清单。
-    private final SignedManifest current;
+    final SignedManifest current;
     /// 按 URL 隔离的历史。
     private final PublicationHistory.Baseline history;
     /// 公开地址的原始拼写。
@@ -35,6 +35,34 @@ public final class SnapshotChecks {
             throw new VersionConflict("IDENTITY_CONFLICT");
         history = new PublicationHistory(work, url, anchors).read();
         history.check(current);
+    }
+
+    /// 离线预览不建立信任、不检查文件内容；指定公钥时先验签再解析。
+    public static JsonObject inspect(Path directory, @Nullable Path key, @Nullable String url)
+            throws IOException, GeneralSecurityException {
+        var manifest = key == null ? SignedManifest.parse(SnapshotBuilder.read(directory.resolve("manifest.json"), ManifestV1.LIMIT))
+                : SignedManifest.load(directory, List.of(PackKeys.trusted(key)), Objects.requireNonNull(url)).json();
+        var result = new JsonObject();
+        result.addProperty("signature", key == null ? "UNVERIFIED" : "VERIFIED");
+        result.addProperty("objectsVerified", false);
+        result.add("manifest", manifest);
+        var kinds = new JsonObject();
+        var sources = new JsonObject();
+        long bytes = 0;
+        for (var item : manifest.getAsJsonArray("files")) {
+            var file = item.getAsJsonObject();
+            bytes += file.get("size").getAsLong();
+            String kind = file.get("kind").getAsString();
+            kinds.addProperty(kind, kinds.has(kind) ? kinds.get(kind).getAsInt() + 1 : 1);
+            for (var source : file.getAsJsonArray("sources")) {
+                String type = source.getAsJsonObject().get("type").getAsString();
+                sources.addProperty(type, sources.has(type) ? sources.get(type).getAsInt() + 1 : 1);
+            }
+        }
+        result.add("kinds", kinds);
+        result.add("sources", sources);
+        result.addProperty("totalBytes", bytes);
+        return result;
     }
 
     /// 独立复验结果。明确区分来源总数和实际远程验证数。
@@ -141,7 +169,7 @@ public final class SnapshotChecks {
     }
 
     /// 仅对已校验互斥来源的 v1 条目使用。
-    private static boolean local(JsonObject file) {
+    static boolean local(JsonObject file) {
         return file.getAsJsonArray("sources").get(0).getAsJsonObject().get("type").getAsString().equals("http");
     }
 

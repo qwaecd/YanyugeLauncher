@@ -54,7 +54,17 @@ $env:YANYUGE_TEST_PUBLISHER_JAR = (Resolve-Path tools/pack-publisher/build/libs/
 - Windows、JDK 17.0.11、Gradle 9.9.3 在独立工程运行 `.\gradlew.bat --offline clean build check shadowJar` 成功，CLI 31、core 30、source 6，共 67 例通过。新增[版本测试](../../../../tools/pack-publisher/publisher-core/src/test/java/cn/qwaecd/publisher/core/VersionTest.java)覆盖未发布重建、手动跳号、同址跨目标、同序号字节冲突、URL 隔离、无变化复用、缺失对象恢复、历史篡改、事务保护、策略和来源差异、重复对象去重及回环远端等长损坏。
 - 仅复制独立 JAR 到中文临时目录，使用临时密钥和合成输入执行 init、keygen、两次 build --no-external、verify、diff 及 docs --all。第二次构建保留序号 1 并返回 NO_CHANGES，复验成功，无发布历史时 baseline 为 NONE。
 - 使用上节根工程命令重跑玩家端测试，101 例通过，无跳过。checkstyle、checkTranslations、Git 差异和新增文件检查通过。构建仍有 JavaFX 模块及旧选项警告。
-- 只验证合成历史及回环服务，未使用真实整合包、平台、生产凭据或线上存储，未验证跨操作系统表现。下一阶段 P6 接入本地存储、发布预演、事务及恢复，待明确指令。
+- 只验证合成历史及回环服务，未使用真实整合包、平台、生产凭据或线上存储，未验证跨操作系统表现。P5 已提交为 `5111c5611`。
+
+## CLI P6–P8 验收记录
+
+- P6 接入 StorageBackend、本地单文件原子替换、工作锁、历史登记、只读预演与 status。发布前后复查元数据，按同一目的地和原始字节判断事务。合成故障覆盖内容中断、首次和更新时签名先行中断、恢复、等长错误内容、外部改动及更换目的地拒绝。两个后端均须协调为单发布者，不能保证双文件同时切换。
+- P7 接入官方 COS SDK 5.6.283、并发上传、分块、受限重试、auto/full 核验与匿名公开复验。模拟 SDK 测试验证请求、元数据、限流重试和权限拒绝。回环服务验证公开失败保留 STORED，恢复后使用原序号完成 PUBLISHED。
+- 真实 COS 仅在获准的上海开发桶 publisher-integration/ 随机子目录操作，使用合成文件、临时签名密钥和环境变量中的长期存储凭据。首次联调时匿名 GET 为 403，CLI 保留 STORED。独立认证回读第二版清单、签名和三个对象，长度、SHA-256、类型及缓存均匹配。运维开放前缀匿名读后原五个对象直接 GET 均为 200，摘要一致。
+- 新前缀启用 PUBLISHER_TEST_PUBLIC 严格联调。首次预演及写入均为 3 个对象、6,291,638 字节，包含 6 MiB 分块文件。首次 PUBLISHED，重复发布零上传。第二版仅上传 11 字节，先做存储复验，再以 full 模式原序号升级为 PUBLISHED，零重复上传。status 两端 SYNCED，verify --remote 两版均通过。发布第二版后，第一版旧配置仍可匿名下载且原始字节一致。CLI 未修改桶权限或删除远端对象。复现方法见[验收矩阵](testing.md)。
+- P8 补齐 inspect、中文命令及主题、Agent 指南和发行资源检查。Windows、Java 17、Gradle 9.9.3 运行独立工程 `clean build check shadowJar`，CLI 32、core 32、source 6、storage 1，共 71 例。仅复制 JAR 到中文临时路径运行帮助、版本、docs、init、配置校验和离线扫描。COS 集成由单独任务执行，不计入默认测试。
+- 玩家端回环互操作使用真实发布目录。四版依次验证两个外部 Mod、一个托管 Mod、两项配置和资源包，增删 Mod、调整必需性、修改配置、幂等重发，最后用更高序号恢复第一版内容。真实开发桶测试用独立进程清除 COS 凭据，仅用公开目录和临时公钥，通过 PackClient 验签，PackDownloads 从空缓存下载全部 3 个对象并核对长度与 SHA-256。根工程定向测试共 102 例通过，无跳过，checkstyle、checkTranslations 通过，仍有既有 JavaFX 模块警告。仅新增或扩展下游测试，未修改玩家端生产逻辑、上游文件和根构建，无新增上游同步入口。
+- 未使用生产密钥、生产域名、CDN、真实整合包或真实 Mod 平台，未验证其他操作系统。故障注入在模拟后端和回环环境执行，未破坏真实桶内容。
 
 ## 进度（Q111、Q113）
 
@@ -68,9 +78,9 @@ $env:YANYUGE_TEST_PUBLISHER_JAR = (Resolve-Path tools/pack-publisher/build/libs/
 | P3 | 离线自托管、签名、落盘复验和玩家端黑盒消费 | 已完成 |
 | P4 | 两个平台、来源缓存及混合来源构建，覆盖异常回退 | 已完成（平台模拟） |
 | P5 | 增量复用、候选序号、历史、diff 及 verify，完成版本管理验证 | 已完成 |
-| P6 | 存储抽象、本地发布、并发保护与事务，完成多版本恢复验收 | 未开始 |
-| P7 | COS、并发上传、增量验证、公开复验，记录模拟和真实联调范围 | 未开始 |
-| P8 | 完善中文内置文档和 Agent 指南，复核全流程与最终独立 JAR | 未开始 |
+| P6 | 存储抽象、本地发布、并发保护与事务，完成多版本恢复验收 | 已完成 |
+| P7 | COS、并发上传、增量验证、公开复验，记录模拟和真实联调范围 | 已完成（含开发桶匿名读取） |
+| P8 | 完善中文内置文档和 Agent 指南，复核全流程与最终独立 JAR | 已完成 |
 
 ## 构建及版本（Q108–Q110）
 
