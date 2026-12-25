@@ -2,7 +2,7 @@
 
 [维护索引](../README.md) · [玩家端进度](README.md) · [清单 v1](manifest-v1.md) · [签名协议](security.md) · [上线与回退](deployment.md)
 
-**CLI P4 已完成。** [独立工程](../../../tools/pack-publisher/README.md)支持配置、扫描、密钥生成、签名构建、平台匹配及缓存。玩家端已通过独立 JAR 回环验收。历史、独立 verify、diff 和上传仍待实施。P5 未开始，详见[实施计划](publisher/implementation-plan.md)。
+**CLI P5 已完成。** [独立工程](../../../tools/pack-publisher/README.md)支持配置、扫描、密钥生成、签名构建、平台匹配、缓存、版本管理、独立 verify 和 diff。玩家端已通过独立 JAR 回环验收。上传及实际发布历史登记尚未接入。P6 未开始，详见[实施计划](publisher/implementation-plan.md)。
 
 ## 从输入到发布
 

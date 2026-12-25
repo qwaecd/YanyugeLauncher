@@ -37,13 +37,13 @@ final class ManifestV1 {
     }
 
     /// 从扫描快照生成一次签名字节。
-    static byte @Unmodifiable [] encode(BuildRequest request, Map<String, List<PackSource>> sources) throws IOException {
+    static byte @Unmodifiable [] encode(BuildRequest request, Map<String, List<PackSource>> sources, long revision) throws IOException {
         JsonObject manifest = new JsonObject();
         manifest.addProperty("schemaVersion", 1);
         manifest.addProperty("id", request.id());
         manifest.addProperty("name", request.name());
         manifest.addProperty("version", request.version());
-        manifest.addProperty("revision", request.revision());
+        manifest.addProperty("revision", revision);
         manifest.addProperty("publishedAt", Instant.now().toString());
         if (request.changelog() != null)
             manifest.addProperty("changelog", request.changelog());
@@ -93,7 +93,7 @@ final class ManifestV1 {
         }
         manifest.add("files", files);
         byte @Unmodifiable [] raw = JSON.toJson(manifest).getBytes(UTF_8);
-        if (files.isEmpty() || raw.length > LIMIT || request.revision() < 1 || !request.scan().errors().isEmpty())
+        if (files.isEmpty() || raw.length > LIMIT || revision < 1 || !request.scan().errors().isEmpty())
             throw new IOException("INVALID_SNAPSHOT");
         return raw;
     }

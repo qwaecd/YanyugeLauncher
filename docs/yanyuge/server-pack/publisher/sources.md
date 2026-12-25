@@ -6,7 +6,7 @@
 
 `scan` 和 `build` 默认允许联网。可在模板的 `[sources]` 中设置 `verification = "metadata"`（或 `"probe"`，额外 HEAD 探测），`success_ttl_days = 30` 和 `miss_ttl_hours = 24`。时效为非负整数。为避免带入临时访问参数，当前仅保留无查询串、无用户信息与片段的 HTTPS 直链。探测不携带平台凭据，不跟随重定向。
 
-`--offline` 不发请求也不执行探测，`--no-external` 还会跳过来源缓存，两者都不与 `--refresh` 同用。检查报告中每个候选的 platforms、digestCached 和 metadataCached。localBytes、fallbackBytes 按文件汇总，构建的 objects 是去重后自托管对象数。外部内容下载及完整性验证留给后续远端核验。
+`--offline` 不发请求也不执行探测，`--no-external` 还会跳过来源缓存，两者都不与 `--refresh` 同用。检查报告中每个候选的 platforms、digestCached 和 metadataCached。localBytes、fallbackBytes 按文件汇总，构建的 objects 是去重后自托管对象数。P5 的 `verify --remote` 可对已上线的完整快照和外部来源做下载核验。
 
 ## 逐文件选择（Q33、Q35–Q42、Q119、Q121）
 

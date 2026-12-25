@@ -169,7 +169,7 @@ final class ScanCommand {
         }
     }
 
-    /// 解析最终目标、密钥路径和更新说明。P3 只管理未发布候选，自动序号从 1 开始。
+    /// 解析最终目标、密钥路径和更新说明。自动序号由验签后的订阅历史决定。
     private void build(ScanResult scan, JsonObject data, Map<String, List<PackSource>> sources)
             throws IOException, GeneralSecurityException {
         JsonObject pack = config.getAsJsonObject("pack");
@@ -192,11 +192,13 @@ final class ScanCommand {
         var revision = pack.get("revision");
         var job = new BuildRequest(request.root(), work, output, url,
                 pack.get("id").getAsString(), pack.get("name").getAsString(), pack.get("version").getAsString(),
-                revision.getAsString().equals("auto") ? 1 : revision.getAsLong(), change,
+                revision.getAsString().equals("auto") ? 0 : revision.getAsLong(), change,
                 game.get("minecraft").getAsString(), game.get("loader").getAsString(), game.get("loader_version").getAsString(),
                 base.resolve(key).normalize(), list(signing, "trusted_public_keys").stream()
                         .map(path -> base.resolve(path).normalize()).toList(), scan);
-        var result = SnapshotBuilder.build(job, sources);
+        var result = SnapshotBuilder.build(job, sources, flags.contains("--allow-unchanged"));
+        data.addProperty("unchanged", result.unchanged());
+        data.addProperty("reusedObjects", result.reusedObjects());
         data.addProperty("target", name);
         data.addProperty("revision", result.revision());
         data.addProperty("manifestSha256", result.manifestSha256());

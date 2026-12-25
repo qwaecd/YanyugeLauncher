@@ -69,6 +69,14 @@ public final class ScanPaths {
         return true;
     }
 
+    /// 对磁盘清单执行与扫描一致的静态保护检查。
+    static boolean privateTarget(String path) {
+        for (String part : path.split("/"))
+            if (PRIVATE.contains(part.toLowerCase(Locale.ROOT)))
+                return true;
+        return false;
+    }
+
     /// 显式包含私有目录的后代也视为显式包含私有数据。
     static boolean reserved(ScanRequest request, Path path) {
         for (Path segment : request.root().relativize(path)) {

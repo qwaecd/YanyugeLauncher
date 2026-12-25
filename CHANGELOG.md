@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- [整合包发布 CLI P5](tools/pack-publisher/README.md) 支持按订阅地址管理序号、复用已签名候选、复验历史、只读 diff 和 verify。尚未接入上传和实际发布。
+
 - [整合包发布 CLI P2](tools/pack-publisher/README.md) 支持离线扫描、Mod 身份及策略检查，生成带摘要、排除原因和阻塞项的本地报告。
 
 - 整合包发布 CLI P3、P4 支持 Ed25519 签名、自托管快照、双平台匹配、缓存及混合来源构建。通过独立 JAR 与玩家端回环互操作测试，尚不支持上传。

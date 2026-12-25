@@ -86,8 +86,9 @@ class SnapshotBuilderTest {
         Path extra = Files.writeString(request.output().resolve("unmanaged"), "keep");
         assertThrows(IOException.class, () -> SnapshotBuilder.build(request, Map.of()));
         assertEquals("keep", Files.readString(extra));
+        Files.delete(extra);
         Files.write(request.privateKey(), KeyPairGenerator.getInstance("Ed25519").generateKeyPair().getPrivate().getEncoded());
-        assertThrows(GeneralSecurityException.class, () -> SnapshotBuilder.build(request, Map.of()));
+        assertThrows(GeneralSecurityException.class, () -> SnapshotBuilder.build(request, Map.of(), true));
         assertEquals(original, Files.readString(manifest));
     }
 }

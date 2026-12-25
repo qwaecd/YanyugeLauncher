@@ -2,6 +2,8 @@
 
 ## 0.1.0（未发布）
 
+- P5 新增历史复验、自动序号、候选与内容对象复用、NO_CHANGES、--allow-unchanged、diff 和 verify（含显式 --remote）。
+
 - P4 新增 Modrinth 和 CurseForge 精确匹配、离线来源缓存、快速构建和混合来源清单。
 - P3 新增 keygen、build、Ed25519 签名、落盘复验与玩家端独立进程互操作检查。
 

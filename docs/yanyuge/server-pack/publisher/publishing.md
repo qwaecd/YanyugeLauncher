@@ -16,6 +16,12 @@
 
 工作目录写任务使用文件锁，冲突立即退出。提交清单前重新读取远端，后端支持时采用条件写入。缺少可靠并发控制时要求单发布者操作，不引入分布式锁或数据库。
 
+## P5 交接边界
+
+[PublicationHistory](../../../../tools/pack-publisher/publisher-core/src/main/java/cn/qwaecd/publisher/core/PublicationHistory.java) 使用完整 URL 的 UTF-8 SHA-256 小写十六进制作为目录名。读取时逐个复验原始清单和签名，并核对 URL、序号目录、状态与清单摘要。publication.json 保留目标、存储和验证时间，属于运维本地状态，需限制写权限。后续发布服务在持有工作锁且完成实际复验后才能调用 record。当前仅测试登记合成状态。
+
+diff 对 public 目标选最后 PUBLISHED，对 storage 目标选最近 STORED 或 PUBLISHED。无记录时 baseline 为 NONE。比较名称、版本、更新说明、文件增删改及策略与来源的前后值，按未出现在基线中的自托管摘要估算新增体积。构建发现 .publisher/transactions 下同 URL、同目标或归属不明的事务时停止，保留恢复材料。以下发布流程尚未接入。
+
 ## 发布流程（Q78–Q81、Q86）
 
 1. `publish` 读取已有目标配置和产物，按目标公开 URL 与外部公钥复验签名、本地文件及清单。无需私钥，不扫描输入、不重新查询平台、不重建或修改清单。

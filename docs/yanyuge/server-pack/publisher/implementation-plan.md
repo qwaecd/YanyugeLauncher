@@ -45,7 +45,16 @@ $env:YANYUGE_TEST_PUBLISHER_JAR = (Resolve-Path tools/pack-publisher/build/libs/
 ```
 
 - 黑盒测试从独立进程生成临时密钥对和首版产物。玩家端开发工厂通过本机回环服务验签、下载并核对原始内容。第二版显式指定 revision 2，使用合成缓存提供两个平台来源，玩家端接受更新，外部 Mod 不生成备用对象。只新增下游测试，无生产信任、玩家端业务、根工程依赖或上游同步接入点变化。
-- 未使用生产密钥、外部平台、真实整合包、COS 或生产服务，未验证其他系统、真实直链和 CDN。当前 auto 只生成未发布候选序号 1。P5 的历史、已用序号、无变化复用、独立 verify 及 diff 未开始。
+- 未使用生产密钥、外部平台、真实整合包、COS 或生产服务，未验证其他系统、真实直链和 CDN。P2–P4 已提交为 `1c43a02d6`。
+
+## CLI P5 验收记录
+
+已完成[版本决策和候选复用](manifest-signing.md)、[历史与差异](publishing.md)、`verify` 和 `verify --remote`。同一 URL 的 STORED、PUBLISHED 占用序号，本地 BUILT 不占号。历史读写由核心提供，实际发布成功登记留给后续发布服务。未修改 HMCL 生产代码、根构建或上游文件，无新增同步接入点。
+
+- Windows、JDK 17.0.11、Gradle 9.9.3 在独立工程运行 `.\gradlew.bat --offline clean build check shadowJar` 成功，CLI 31、core 30、source 6，共 67 例通过。新增[版本测试](../../../../tools/pack-publisher/publisher-core/src/test/java/cn/qwaecd/publisher/core/VersionTest.java)覆盖未发布重建、手动跳号、同址跨目标、同序号字节冲突、URL 隔离、无变化复用、缺失对象恢复、历史篡改、事务保护、策略和来源差异、重复对象去重及回环远端等长损坏。
+- 仅复制独立 JAR 到中文临时目录，使用临时密钥和合成输入执行 init、keygen、两次 build --no-external、verify、diff 及 docs --all。第二次构建保留序号 1 并返回 NO_CHANGES，复验成功，无发布历史时 baseline 为 NONE。
+- 使用上节根工程命令重跑玩家端测试，101 例通过，无跳过。checkstyle、checkTranslations、Git 差异和新增文件检查通过。构建仍有 JavaFX 模块及旧选项警告。
+- 只验证合成历史及回环服务，未使用真实整合包、平台、生产凭据或线上存储，未验证跨操作系统表现。下一阶段 P6 接入本地存储、发布预演、事务及恢复，待明确指令。
 
 ## 进度（Q111、Q113）
 
@@ -58,7 +67,7 @@ $env:YANYUGE_TEST_PUBLISHER_JAR = (Resolve-Path tools/pack-publisher/build/libs/
 | P2 | 扫描、过滤、身份与策略，生成完整合成扫描报告 | 已完成 |
 | P3 | 离线自托管、签名、落盘复验和玩家端黑盒消费 | 已完成 |
 | P4 | 两个平台、来源缓存及混合来源构建，覆盖异常回退 | 已完成（平台模拟） |
-| P5 | 增量复用、候选序号、历史、diff 及 verify，完成版本管理验证 | 未开始 |
+| P5 | 增量复用、候选序号、历史、diff 及 verify，完成版本管理验证 | 已完成 |
 | P6 | 存储抽象、本地发布、并发保护与事务，完成多版本恢复验收 | 未开始 |
 | P7 | COS、并发上传、增量验证、公开复验，记录模拟和真实联调范围 | 未开始 |
 | P8 | 完善中文内置文档和 Agent 指南，复核全流程与最终独立 JAR | 未开始 |

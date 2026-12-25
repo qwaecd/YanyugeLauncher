@@ -6,9 +6,11 @@
 
 P2 已实现离线 `scan`，支持 `--config`、`--input`、`--offline`、`--no-external`、`--details` 和公共选项。P4 已增加平台查询及 `--refresh`，默认允许联网，离线检查须显式指定。退出码 4 表示扫描失败，12 表示工作目录已占用。失败时若已生成报告，仍返回 data.report。内置 `docs commands/scan` 提供示例。
 
-P1 已实现根帮助和版本、`init`、`config validate`、`config show` 及 `docs`。内置主题包括 `agent-guide`、`commands/init`、`commands/config`、`config-schema` 和 `json`。配置命令使用退出码 0–3，JSON 的 status 为 SUCCESS 或 FAILED。其余命令、发布相关错误与完整操作指南按后续阶段实施。
+P1 已实现根帮助和版本、`init`、`config validate`、`config show` 及 `docs`。内置主题包括 `agent-guide`、`commands/init`、`commands/config`、`config-schema` 和 `json`。配置命令使用退出码 0–3，JSON 的 status 为 SUCCESS 或 FAILED。build 复用已签名内容时返回 NO_CHANGES，success 为 true，退出码为 0。其余命令、发布相关错误与完整操作指南按后续阶段实施。
 
-P3、P4 已实现 `keygen --output <目录>` 和 `build`，详见 `docs commands/keygen` 和 `docs commands/build`。构建支持输入、输出、版本、说明文件、目标覆盖及扫描来源选项、`--fast`、`--details`。5 表示构建失败，6 表示密钥或完整性错误。独立 verify、历史决策和 `--allow-unchanged` 留给 P5。
+P3、P4 已实现 `keygen --output <目录>` 和 `build`，详见 `docs commands/keygen` 和 `docs commands/build`。构建支持输入、输出、版本、说明文件、目标覆盖及扫描来源选项、`--fast`、`--details`。5 表示构建失败，6 表示密钥或完整性错误。
+
+P5 已实现 `build --allow-unchanged`、`verify [--remote]` 和 `diff`。两个只读命令支持 `--config`、`--target`、`--output` 及公共选项。校验沿用项目配置，可以省略私钥字段，不访问输入目录或平台凭据。退出码 7 表示版本或身份冲突，8 表示远端访问失败，11 表示有待处理事务。命令帮助见 `docs commands/verify` 和 `docs commands/diff`。未实现 inspect、publish、status。
 
 以下是 MVP 的 `java -jar pack-publisher-0.1.0.jar <命令>` 接口。无参数显示中文帮助，支持根及子命令 `--help`、根 `--version`。不弹窗、不读控制台输入，参数缺失或歧义明确失败。每项外部写入须由对应命令显式触发。
 

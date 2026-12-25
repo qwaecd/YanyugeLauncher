@@ -228,7 +228,7 @@ final class Configuration {
     }
 
     /// 合并项目、共享连接和命令参数。结果可能包含敏感路径，不能直接输出。
-    JsonObject load(Path file, Map<String, String> overrides) {
+    JsonObject load(Path file, Map<String, String> overrides, boolean publicOnly) {
         JsonObject config = read(file, false);
         if (!errors.isEmpty())
             return new JsonObject();
@@ -246,7 +246,8 @@ final class Configuration {
             config.getAsJsonObject(path.substring(0, dot)).addProperty(path.substring(dot + 1), value);
         });
         JsonObject signing = config.getAsJsonObject("signing");
-        if (signing.has("private_key_env") == signing.has("private_key_file"))
+        if (signing.has("private_key_env") && signing.has("private_key_file")
+                || !publicOnly && !signing.has("private_key_env") && !signing.has("private_key_file"))
             error("signing", "private_key_env 和 private_key_file 必须二选一");
         JsonObject mods = config.getAsJsonObject("mods");
         for (JsonElement id : mods.getAsJsonArray("optional")) {

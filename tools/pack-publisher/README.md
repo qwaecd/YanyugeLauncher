@@ -1,6 +1,6 @@
 # pack-publisher
 
-独立的 Minecraft 整合包发布工具，首期面向 Yanyuge Server Pack v1。当前 P4 支持配置检查、扫描、平台匹配、签名和构建。不会上传或部署。
+独立的 Minecraft 整合包发布工具，首期面向 Yanyuge Server Pack v1。当前 P5 支持配置检查、扫描、平台匹配、签名构建、版本差异和独立复验。不会上传或部署。
 
 ## 构建和测试
 
@@ -49,6 +49,15 @@ java -jar $jar build --target staging --no-external --json
 java -jar $jar docs commands/build
 ```
 
-先将示例地址替换为目标实际订阅目录。默认输出 `dist/staging/` 的清单、签名和内容寻址对象。工作区和输出须能同卷原子移动。已识别 Mod 可通过去掉 `--no-external` 使用平台，需复核自托管授权。当前 auto 仅用于未发布候选，固定从 1 开始，不推断已用序号。
+先将示例地址替换为目标实际订阅目录。默认输出 `dist/staging/` 的清单、签名和内容寻址对象。工作区和输出须能同卷原子移动。已识别 Mod 可通过去掉 `--no-external` 使用平台，需复核自托管授权。auto 按完整订阅地址的已用序号递增，无本地历史时从 1 开始。未发布候选可在相同序号重建。业务内容不变时返回 NO_CHANGES 并保留签名字节，显式 `--allow-unchanged` 可生成新候选。
+
+## 复验和版本差异
+
+```powershell
+java -jar $jar verify --target staging --json
+java -jar $jar diff --target staging --json
+```
+
+两项检查均不写入项目，无需私钥或游戏输入。verify 默认只检查本地产物，显式 `--remote` 还会下载公开元数据及各文件来源。diff 对比最后可信历史，新增托管体积按摘要去重。baseline 为 NONE 表示没有符合条件的本地历史，无法据此判断线上是否已有发布。当前命令不会登记发布成功。
 
 详见[配置](../../docs/yanyuge/server-pack/publisher/configuration.md)、[命令](../../docs/yanyuge/server-pack/publisher/commands.md)和[实施计划](../../docs/yanyuge/server-pack/publisher/implementation-plan.md)。

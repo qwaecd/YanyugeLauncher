@@ -308,6 +308,38 @@ class PublisherTest {
         invoke(2, "scan", "--no-external", "--refresh");
     }
 
+    /// 无变化复用原件。只读命令不依赖私钥、扫描输入、候选记录或工作目录。
+    @Test
+    void readOnlyCommands() throws Exception {
+        Path file = template();
+        client(dir);
+        Path keys = dir.resolve("keys");
+        invoke(0, "keygen", "--output", keys.toString());
+        String template = Files.readString(file);
+        Files.writeString(file, template.replace("private_key_env = \"PACK_PRIVATE_KEY_PATH\"",
+                "private_key_file = \"keys/private-key.pem\""));
+        invoke(0, "build", "--config", file.toString(), "--no-external");
+        var same = invoke(0, "build", "--config", file.toString(), "--no-external");
+        assertEquals("NO_CHANGES", same.get("status").getAsString());
+        var forced = invoke(0, "build", "--config", file.toString(), "--no-external", "--allow-unchanged");
+        assertEquals("SUCCESS", forced.get("status").getAsString());
+        Files.move(dir.resolve(".publisher"), dir.resolve("saved"));
+        Files.move(dir.resolve("client"), dir.resolve("unused"));
+        Files.delete(keys.resolve("private-key.pem"));
+        Files.writeString(file, template.replace("private_key_env =", "# private_key_env ="));
+        var verified = invoke(0, "verify", "--config", file.toString(), "--target", "staging").getAsJsonObject("data");
+        assertFalse(verified.get("remoteVerified").getAsBoolean());
+        assertEquals(2, verified.get("localObjects").getAsInt());
+        var diff = invoke(0, "diff", "--config", file.toString()).getAsJsonObject("data");
+        assertEquals("NONE", diff.get("baseline").getAsString());
+        assertEquals(2, diff.getAsJsonArray("added").size());
+        Files.writeString(file, Files.readString(file).replace("neoforge", "forge"));
+        invoke(7, "verify", "--config", file.toString());
+        Files.writeString(dir.resolve("dist/staging/manifest.json"), "{}");
+        invoke(6, "diff", "--config", file.toString());
+        assertFalse(Files.exists(dir.resolve(".publisher")));
+    }
+
     /// 仅复制发行 JAR，实际启动 Java 17，保留打开的 stdin 检查非交互行为。
     @Test
     void standalone() throws Exception {

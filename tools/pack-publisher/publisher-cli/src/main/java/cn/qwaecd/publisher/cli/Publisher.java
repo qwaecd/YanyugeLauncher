@@ -45,7 +45,7 @@ public final class Publisher {
 
     /// 离线主题白名单，禁止按输入任意读取类路径。
     private static final @Unmodifiable List<String> TOPICS = List.of(
-            "agent-guide", "commands/init", "commands/config", "commands/scan", "commands/build", "commands/keygen", "config-schema", "json");
+            "agent-guide", "commands/init", "commands/config", "commands/scan", "commands/build", "commands/keygen", "commands/verify", "commands/diff", "config-schema", "json");
 
     /// 计时起点。
     private final long start = System.nanoTime();
@@ -119,8 +119,17 @@ public final class Publisher {
         build.addOption(OptionSpec.builder("--details").description("展开逐文件记录").build());
         for (var command : List.of(scan, build))
             command.addOption(OptionSpec.builder("--refresh").description("忽略来源缓存，重新查询平台").build());
+        build.addOption(OptionSpec.builder("--allow-unchanged").description("即使业务内容相同也生成新候选").build());
         build.addOption(OptionSpec.builder("--fast").description("按路径、大小和修改时间复用摘要").build());
         root.addSubcommand("build", build);
+        for (String name : List.of("verify", "diff")) {
+            CommandSpec check = spec(name, name.equals("verify") ? "独立复验目标签名和对象" : "离线对比已验证发布历史");
+            check.addOption(OptionSpec.builder("--target").type(String.class).paramLabel("<目标>").description("选择项目目标").build());
+            check.addOption(OptionSpec.builder("--output").type(String.class).paramLabel("<目录>").description("覆盖输出根目录").build());
+            if (name.equals("verify"))
+                check.addOption(OptionSpec.builder("--remote").description("额外下载并核对公开元数据和所有来源").build());
+            root.addSubcommand(name, check);
+        }
         CommandSpec config = spec("config", "只读检查项目配置");
         for (String name : List.of("validate", "show")) {
             CommandSpec leaf = spec(name, name.equals("show") ? "展示合并后的脱敏配置" : "校验 TOML 和配置规则");
@@ -196,7 +205,8 @@ public final class Publisher {
                     overrides.put(path, flags.get(option));
             });
             Configuration config = new Configuration();
-            JsonObject result = config.load(file, overrides);
+            boolean checking = command.equals("verify") || command.equals("diff");
+            JsonObject result = config.load(file, overrides, checking);
             if (flags.containsKey("--refresh") && (flags.containsKey("--offline") || flags.containsKey("--no-external")))
                 return invalid();
             if (command.startsWith("config "))
@@ -205,6 +215,8 @@ public final class Publisher {
                 config.errors.add("严格模式不允许上述警告");
             if (!config.errors.isEmpty())
                 return finish(3, "CONFIG_INVALID", null, config.errors);
+            if (checking)
+                return check(file, result, flags.containsKey("--remote"));
             if (command.equals("scan") || command.equals("build"))
                 return scan(file, result, flags);
             return success(command.equals("config show") ? Configuration.display(result) : Map.of("valid", true));
@@ -216,6 +228,37 @@ public final class Publisher {
             return finish(3, "CONFIG_WRITE_FAILED", null, List.of("无法写入配置，请检查目录与权限"));
         } catch (RuntimeException e) {
             return finish(1, "INTERNAL_ERROR", null, List.of("工具内部错误"));
+        }
+    }
+
+    /// 对已落盘的产物独立校验，完全绕过扫描、密钥环境变量和报告写入。
+    private int check(Path file, JsonObject config, boolean remote) {
+        boolean checkingNetwork = false;
+        try {
+            Path base = Objects.requireNonNull(file.getParent());
+            String name = config.getAsJsonObject("publish").get("target").getAsString();
+            JsonObject target = config.getAsJsonObject("targets").getAsJsonObject(name);
+            Path output = base.resolve(config.getAsJsonObject("output").get("directory").getAsString()).resolve(name).normalize();
+            List<java.security.PublicKey> keys = new ArrayList<>();
+            for (var entry : config.getAsJsonObject("signing").getAsJsonArray("trusted_public_keys"))
+                keys.add(cn.qwaecd.publisher.core.PackKeys.trusted(base.resolve(entry.getAsString()).normalize()));
+            var game = config.getAsJsonObject("game");
+            var checks = new cn.qwaecd.publisher.core.SnapshotChecks(output, base.resolve(".publisher"),
+                    target.get("public_url").getAsString(), keys, config.getAsJsonObject("pack").get("id").getAsString(),
+                    game.get("minecraft").getAsString(), game.get("loader").getAsString(), game.get("loader_version").getAsString());
+            if (command.equals("diff"))
+                return success(checks.diff(target.get("verification").getAsString().equals("storage")));
+            checkingNetwork = remote;
+            return success(checks.verify(remote));
+        } catch (cn.qwaecd.publisher.core.VersionConflict e) {
+            return conflict(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return finish(130, "INTERRUPTED", null, List.of("检查已中断"));
+        } catch (IOException | java.security.GeneralSecurityException | SecurityException e) {
+            if (checkingNetwork && e instanceof IOException)
+                return finish(8, "REMOTE_UNAVAILABLE", null, List.of("无法完整读取公开地址或文件来源"));
+            return finish(6, "VERIFICATION_FAILED", null, List.of("请核对签名、公钥、订阅目录、历史和文件完整性"));
         }
     }
 
@@ -243,6 +286,8 @@ public final class Publisher {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return finish(130, "INTERRUPTED", null, List.of("操作已中断"));
+        } catch (cn.qwaecd.publisher.core.VersionConflict e) {
+            return conflict(e);
         } catch (java.security.GeneralSecurityException e) {
             return finish(6, "SIGNATURE_INVALID", null, List.of("检查签名密钥、可信公钥、订阅地址和落盘内容"));
         } catch (IOException | SecurityException | InvalidPathException e) {
@@ -250,6 +295,13 @@ public final class Publisher {
                 return finish(5, "BUILD_FAILED", null, List.of("构建失败，请检查文件变化、清单大小、目录归属及权限"));
             return finish(4, "SCAN_IO", null, List.of("请检查输入与工作目录隔离、路径安全及读写权限"));
         }
+    }
+
+    /// 明确区分未完成事务和序号冲突。
+    private int conflict(cn.qwaecd.publisher.core.VersionConflict e) {
+        if ("TRANSACTION_PENDING".equals(e.getMessage()))
+            return finish(11, "TRANSACTION_PENDING", null, List.of("存在未完成事务，不能替换候选"));
+        return finish(7, java.util.Objects.requireNonNull(e.getMessage()), null, List.of("订阅身份、组件或已用序号冲突"));
     }
 
     /// 仅加载随 JAR 发行的固定资源。
@@ -294,12 +346,14 @@ public final class Publisher {
     private int finish(int exit, String code, @Nullable Object data, List<String> messages) {
         warnings.forEach(w -> err.println("警告：" + w));
         messages.forEach(m -> err.println(code + "：" + m));
+        boolean unchanged = data instanceof JsonObject obj && command.equals("build")
+                && obj.has("unchanged") && obj.get("unchanged").getAsBoolean();
         if (json) {
             JsonObject result = new JsonObject();
             result.addProperty("schemaVersion", 1);
             result.addProperty("command", command);
             result.addProperty("success", exit == 0);
-            result.addProperty("status", exit == 0 ? "SUCCESS" : "FAILED");
+            result.addProperty("status", exit != 0 ? "FAILED" : unchanged ? "NO_CHANGES" : "SUCCESS");
             result.addProperty("exitCode", exit);
             result.addProperty("durationMs", (System.nanoTime() - start) / 1_000_000);
             result.add("data", JSON.toJsonTree(data));
@@ -308,6 +362,8 @@ public final class Publisher {
                     .map(m -> Map.of("code", code, "message", m, "retryable", false)).toList()));
             out.println(JSON.toJson(result));
         } else if (data != null) {
+            if (unchanged)
+                out.println("NO_CHANGES 业务内容无变化，已复用原签名快照。");
             out.println(command.equals("config validate") && data instanceof Map<?, ?> ? "配置校验通过" :
                     data instanceof String text ? text : PRETTY.toJson(data));
         }
