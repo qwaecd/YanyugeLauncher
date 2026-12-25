@@ -45,7 +45,7 @@ public final class Publisher {
 
     /// 离线主题白名单，禁止按输入任意读取类路径。
     private static final @Unmodifiable List<String> TOPICS = List.of(
-            "agent-guide", "commands/init", "commands/config", "config-schema", "json");
+            "agent-guide", "commands/init", "commands/config", "commands/scan", "commands/build", "commands/keygen", "config-schema", "json");
 
     /// 计时起点。
     private final long start = System.nanoTime();
@@ -101,6 +101,26 @@ public final class Publisher {
         CommandSpec root = spec("publisher", "整合包发布工具。离线操作指南见 docs agent-guide。");
         root.addOption(OptionSpec.builder("--version").description("显示工具版本").build());
         root.addSubcommand("init", spec("init", "创建项目模板，不覆盖已有文件"));
+        CommandSpec scan = spec("scan", "扫描、按配置匹配平台来源并写入逐文件报告");
+        scan.addOption(OptionSpec.builder("--input").type(String.class).paramLabel("<目录>").description("覆盖输入目录").build());
+        scan.addOption(OptionSpec.builder("--offline").description("禁止联网，允许复用来源缓存").build());
+        scan.addOption(OptionSpec.builder("--no-external").description("全部自托管").build());
+        scan.addOption(OptionSpec.builder("--details").description("展开逐文件记录").build());
+        root.addSubcommand("scan", scan);
+        CommandSpec keygen = spec("keygen", "新建独立 Ed25519 密钥对，不覆盖已有文件");
+        keygen.addOption(OptionSpec.builder("--output").type(String.class).required(true)
+                .paramLabel("<目录>").description("密钥输出目录").build());
+        root.addSubcommand("keygen", keygen);
+        CommandSpec build = spec("build", "生成签名快照并从磁盘复验，不发布");
+        OPTIONS.forEach((option, key) -> build.addOption(OptionSpec.builder(option).type(String.class)
+                .paramLabel("<值>").description("临时覆盖 " + key).build()));
+        build.addOption(OptionSpec.builder("--offline").description("禁止联网").build());
+        build.addOption(OptionSpec.builder("--no-external").description("全部自托管").build());
+        build.addOption(OptionSpec.builder("--details").description("展开逐文件记录").build());
+        for (var command : List.of(scan, build))
+            command.addOption(OptionSpec.builder("--refresh").description("忽略来源缓存，重新查询平台").build());
+        build.addOption(OptionSpec.builder("--fast").description("按路径、大小和修改时间复用摘要").build());
+        root.addSubcommand("build", build);
         CommandSpec config = spec("config", "只读检查项目配置");
         for (String name : List.of("validate", "show")) {
             CommandSpec leaf = spec(name, name.equals("show") ? "展示合并后的脱敏配置" : "校验 TOML 和配置规则");
@@ -151,6 +171,14 @@ public final class Publisher {
             }
             if (cli.getParseResult().hasMatchedOption("--version"))
                 return invalid();
+            if (command.equals("keygen")) {
+                try {
+                    return success(cn.qwaecd.publisher.core.PackKeys.generate(
+                            Path.of(flags.get("--output")).toAbsolutePath().normalize()));
+                } catch (IOException | java.security.GeneralSecurityException | SecurityException e) {
+                    return finish(6, "KEYGEN_FAILED", null, List.of("密钥生成失败，请检查目录权限和已有文件"));
+                }
+            }
             if (command.equals("docs"))
                 return docs(parsed.matchedPositionalValue(0, ""), flags.containsKey("--all"));
             if (command.equals("config"))
@@ -169,12 +197,17 @@ public final class Publisher {
             });
             Configuration config = new Configuration();
             JsonObject result = config.load(file, overrides);
-            warnings.addAll(config.warnings);
-            if (flags.containsKey("--strict") && !warnings.isEmpty())
+            if (flags.containsKey("--refresh") && (flags.containsKey("--offline") || flags.containsKey("--no-external")))
+                return invalid();
+            if (command.startsWith("config "))
+                warnings.addAll(config.warnings);
+            if (command.startsWith("config ") && flags.containsKey("--strict") && !warnings.isEmpty())
                 config.errors.add("严格模式不允许上述警告");
             if (!config.errors.isEmpty())
                 return finish(3, "CONFIG_INVALID", null, config.errors);
-            return success(command.equals("config show") ? result : Map.of("valid", true));
+            if (command.equals("scan") || command.equals("build"))
+                return scan(file, result, flags);
+            return success(command.equals("config show") ? Configuration.display(result) : Map.of("valid", true));
         } catch (CommandLine.ParameterException | InvalidPathException e) {
             return invalid();
         } catch (FileAlreadyExistsException e) {
@@ -183,6 +216,39 @@ public final class Publisher {
             return finish(3, "CONFIG_WRITE_FAILED", null, List.of("无法写入配置，请检查目录与权限"));
         } catch (RuntimeException e) {
             return finish(1, "INTERNAL_ERROR", null, List.of("工具内部错误"));
+        }
+    }
+
+    /// 扫描失败时也返回已写入的报告位置。
+    private int scan(Path file, JsonObject config, Map<String, String> flags) {
+        try {
+            if (flags.containsKey("--no-external"))
+                config.getAsJsonObject("sources").getAsJsonArray("force_local").add("**");
+            List<String> errors = new ArrayList<>();
+            @Nullable JsonObject result = new ScanCommand(file, config, command.equals("build"), flags.keySet()).run(path -> {
+                if (flags.containsKey("--verbose"))
+                    err.println("扫描 " + path);
+            }, warnings, errors, flags.containsKey("--strict"), flags.containsKey("--details"));
+            if (result == null)
+                return finish(12, "WORK_LOCKED", null, List.of("工作目录已被占用"));
+            if (command.equals("build") && errors.isEmpty())
+                return success(result);
+            if (!json && !flags.containsKey("--details"))
+                out.printf("候选 %d 个，共 %d 字节，Mod %d 个，排除 %d 项。%n报告 %s%n",
+                        result.get("fileCount").getAsLong(), result.get("totalBytes").getAsLong(),
+                        result.get("modCount").getAsLong(), result.get("excludedCount").getAsLong(),
+                        result.get("report").getAsString());
+            return finish(errors.isEmpty() ? 0 : 4, "SCAN_FAILED",
+                    json || flags.containsKey("--details") ? result : null, errors);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return finish(130, "INTERRUPTED", null, List.of("操作已中断"));
+        } catch (java.security.GeneralSecurityException e) {
+            return finish(6, "SIGNATURE_INVALID", null, List.of("检查签名密钥、可信公钥、订阅地址和落盘内容"));
+        } catch (IOException | SecurityException | InvalidPathException e) {
+            if (command.equals("build"))
+                return finish(5, "BUILD_FAILED", null, List.of("构建失败，请检查文件变化、清单大小、目录归属及权限"));
+            return finish(4, "SCAN_IO", null, List.of("请检查输入与工作目录隔离、路径安全及读写权限"));
         }
     }
 

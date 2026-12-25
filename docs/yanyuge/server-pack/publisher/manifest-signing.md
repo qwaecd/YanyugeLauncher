@@ -2,6 +2,12 @@
 
 [发布工具索引](../publisher-cli.md) · [v1 字段](../manifest-v1.md) · [验签与公开向量](../security.md) · [发布事务](publishing.md)
 
+## 当前实现（P3–P4）
+
+`keygen --output <目录>` 创建 private-key.pem、public-key.pem，公钥文件可用 SPKI PEM、DER 或标准 Base64。build 在工作锁内构建、签名并复验，将清单摘要写入 `.publisher/candidates/<目标>.sha256`。私有临时目录与输出需要支持同卷原子移动。替换前复验旧目录及归属，未知内容、错误签名或对象损坏时停止。报告的 verified 仅指本地快照，不保证外部文件在线可达。
+
+尚无发布历史，auto 固定使用未发布候选序号 1，可手动指定正整数。以下涉及已用序号、历史、无变化复用和恢复的规则从 P5 起实施，禁止用本阶段产物直接覆盖已有订阅。
+
 ## 完整构建（Q46–Q47、Q55–Q57、Q59）
 
 `build --target` 在签名前确定最终公开订阅目录。默认目标由 `publish.target` 选择。公开 URL 与存储连接独立，同一 URL 可更换存储。不同 URL 必须分别生成签名产物。构建无需上传凭据，不能写云端。

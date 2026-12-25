@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
+package xin.yanyuge.launcher.modpack.subscription;
+
+import com.google.gson.JsonParser;
+import com.sun.net.httpserver.HttpServer;
+import org.jackhuang.hmcl.download.DefaultCacheRepository;
+import org.jackhuang.hmcl.download.DownloadProvider;
+import org.jetbrains.annotations.NotNullByDefault;
+import org.jetbrains.annotations.Unmodifiable;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.io.TempDir;
+import xin.yanyuge.launcher.modpack.download.PackDownloads;
+
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/// Opt-in file-only interoperability check with an explicitly supplied standalone publisher JAR.
+@NotNullByDefault
+@EnabledIfEnvironmentVariable(named = "YANYUGE_TEST_PUBLISHER_JAR", matches = ".+")
+class PublisherInteropTest {
+    /// Runs the external tool with synthetic input, isolated keys and an ephemeral loopback subscription.
+    @Test
+    void fetchDownloadAndUpdate(@TempDir Path root) throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        URI base = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/main/");
+        Path output = root.resolve("dist/staging");
+        server.createContext("/main/", exchange -> {
+            try (exchange) {
+                Path file = output.resolve(exchange.getRequestURI().getPath().substring(6)).normalize();
+                if (!file.startsWith(output) || !Files.isRegularFile(file)) {
+                    exchange.sendResponseHeaders(404, -1);
+                    return;
+                }
+                exchange.sendResponseHeaders(200, Files.size(file));
+                Files.copy(file, exchange.getResponseBody());
+            }
+        });
+        server.start();
+        try {
+            run(root, "init");
+            String key = JsonParser.parseString(run(root, "keygen", "--output", "keys", "--json"))
+                    .getAsJsonObject().getAsJsonObject("data").get("publicKey").getAsString();
+            Path config = root.resolve("publisher.toml");
+            Files.writeString(config, "development = true\n" + Files.readString(config)
+                    .replace("https://packs.example.com/main/", base.toString())
+                    .replace("private_key_env = \"PACK_PRIVATE_KEY_PATH\"", "private_key_file = \"keys/private-key.pem\""));
+            Files.createDirectories(root.resolve("client/mods"));
+            Files.createDirectories(root.resolve("client/kubejs"));
+            Path input = Files.createDirectories(root.resolve("client/config")).resolve("示例.toml");
+            Files.writeString(input, "value = 1");
+            run(root, "build", "--offline");
+            var trust = PackTrust.development(List.of(key), true);
+            var client = new PackClient(trust);
+            var first = client.fetch(base);
+            assertEquals(1, first.manifest().revision());
+            var downloads = new PackDownloads(new DownloadProvider(), new DefaultCacheRepository(root.resolve("cache")),
+                    trust, first);
+            Path staged = downloads.stage(first.manifest().files().get(0), Files.createDirectory(root.resolve("stage")), null).run();
+            assertArrayEquals(Files.readAllBytes(input), Files.readAllBytes(staged));
+            Files.writeString(input, "value = 2");
+            Files.writeString(config, Files.readString(config).replace("revision = \"auto\"", "revision = 2"));
+            Path mod = root.resolve("client/mods/test.jar");
+            try (var zip = new ZipOutputStream(Files.newOutputStream(mod))) {
+                zip.putNextEntry(new ZipEntry("fabric.mod.json"));
+                zip.write("{\"id\":\"example_optional\"}".getBytes(UTF_8));
+            }
+            String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(mod)));
+            Path shard = Files.createDirectories(root.resolve(".publisher/cache/sources/" + hash.substring(0, 2)));
+            // Public-only synthetic hits keep this test independent of both platform services.
+            for (String platform : List.of("modrinth", "curseforge")) {
+                Files.writeString(shard.resolve(hash + "-" + platform + ".json"), """
+                        {"version":1,"hash":"%s","size":%d,"provider":"%s","time":%d,
+                        "source":{"type":"%s","projectId":"42","fileId":"77","url":"https://example.org/mod.jar"}}
+                        """.formatted(hash, Files.size(mod), platform, System.currentTimeMillis(), platform));
+            }
+            run(root, "build", "--offline", "--version", "v2");
+            var second = client.check(first);
+            assertEquals(2, second.manifest().revision());
+            assertEquals("v2", second.manifest().version());
+            assertEquals(2, second.manifest().files().size());
+            var external = second.manifest().files().get(1);
+            assertEquals(hash, external.sha256());
+            assertEquals(2, external.sources().size());
+            assertFalse(external.required());
+            assertTrue(Files.notExists(output.resolve("files/sha256/" + hash.substring(0, 2) + "/" + hash)));
+            assertNotEquals(first.manifest().files().get(0).sha256(), second.manifest().files().get(0).sha256());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    /// No publisher classes on the launcher classpath. Output remains inside the temporary fixture.
+    private static String run(Path root, String @Unmodifiable ... args) throws Exception {
+        var cmd = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-jar", System.getenv("YANYUGE_TEST_PUBLISHER_JAR")));
+        cmd.addAll(List.of(args));
+        Path stdout = root.resolve("stdout");
+        Path stderr = root.resolve("stderr");
+        Process process = new ProcessBuilder(cmd).directory(root.toFile())
+                .redirectOutput(stdout.toFile()).redirectError(stderr.toFile()).start();
+        try {
+            assertTrue(process.waitFor(30, TimeUnit.SECONDS));
+            assertEquals(0, process.exitValue(), Files.readString(stderr));
+            return Files.readString(stdout);
+        } finally {
+            process.destroyForcibly();
+        }
+    }
+}

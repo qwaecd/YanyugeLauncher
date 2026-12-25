@@ -13,6 +13,10 @@ import org.junit.jupiter.params.provider.CsvSource;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.nio.channels.FileChannel;
+import java.nio.file.StandardOpenOption;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -52,7 +56,8 @@ class PublisherTest {
         assertEquals(exit == 0, result.get("success").getAsBoolean());
         assertTrue(result.get("durationMs").getAsLong() >= 0);
         if (exit != 0) {
-            assertTrue(result.get("data").isJsonNull());
+            if (exit != 4)
+                assertTrue(result.get("data").isJsonNull());
             var error = result.getAsJsonArray("errors").get(0).getAsJsonObject();
             assertFalse(error.get("retryable").getAsBoolean());
             assertTrue(stderr.toString().contains(error.get("code").getAsString()));
@@ -204,6 +209,105 @@ class PublisherTest {
         invoke(3, "config", "validate", "--config", file.toString());
     }
 
+    /// 合成模板所需输入，包含中文目录、普通配置和可选 Mod。
+    private void client(Path project) throws IOException {
+        Files.createDirectories(project.resolve("client/mods"));
+        Files.createDirectories(project.resolve("client/kubejs"));
+        Files.createDirectories(project.resolve("client/config/中文"));
+        Files.writeString(project.resolve("client/config/中文/test.toml"), "example = 1");
+        try (var zip = new ZipOutputStream(Files.newOutputStream(project.resolve("client/mods/test.jar")))) {
+            zip.putNextEntry(new ZipEntry("fabric.mod.json"));
+            zip.write("{\"id\":\"example_optional\"}".getBytes(UTF_8));
+        }
+    }
+
+    /// 传给扫描器的是原始路径。报告不包含凭据内容、绝对路径或降级 JAR 的身份字段。
+    @Test
+    void scanReport() throws Exception {
+        Path file = template();
+        client(dir);
+        Files.writeString(dir.resolve("client/mods/broken.jar"), "PRIVATE_SENTINEL");
+        JsonObject data = invoke(0, "scan", "--config", file.toString(), "--input", dir.resolve("client").toString(),
+                "--offline", "--verbose").getAsJsonObject("data");
+        assertFalse(data.has("files"));
+        Path report = dir.resolve(data.get("report").getAsString());
+        String text = Files.readString(report);
+        assertFalse(text.contains("PRIVATE_SENTINEL"));
+        assertFalse(text.contains(dir.getFileName().toString()));
+        JsonObject full = JsonParser.parseString(text).getAsJsonObject();
+        assertEquals(3, full.get("fileCount").getAsInt());
+        var unknown = full.getAsJsonArray("files").get(1).getAsJsonObject();
+        assertFalse(unknown.has("modIds") || unknown.has("required"));
+        JsonObject strict = invoke(4, "scan", "--config", file.toString(), "--no-external", "--details", "--strict");
+        assertTrue(strict.getAsJsonObject("data").toString().contains("FORCE_LOCAL"));
+        assertTrue(Files.exists(dir.resolve(strict.getAsJsonObject("data").get("report").getAsString())));
+    }
+
+    /// 锁冲突返回 12，私有工作目录不能写入输入目录。
+    @Test
+    void lockAndIsolation() throws Exception {
+        Path file = template();
+        client(dir);
+        invoke(4, "scan", "--config", file.toString(), "--input", ".");
+        assertFalse(Files.exists(dir.resolve(".publisher")));
+        Path lock = Files.createDirectory(dir.resolve(".publisher")).resolve("work.lock");
+        try (var channel = FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+             var held = channel.lock()) {
+            invoke(12, "scan", "--config", file.toString());
+        }
+        assertFalse(Files.exists(dir.resolve(".publisher/reports")));
+    }
+
+    /// 旧报告与日志按类型轮转，保留未知文件。
+    @Test
+    void rotation() throws Exception {
+        Path file = template();
+        client(dir);
+        Path reports = Files.createDirectories(dir.resolve(".publisher/reports"));
+        Path logs = Files.createDirectories(dir.resolve(".publisher/logs"));
+        Path foreign = Files.writeString(logs.resolve("scan-2001-01-01.log"), "unrelated");
+        Path old = Files.writeString(logs.resolve("scan-2001-01-02.log"), "# pack-publisher scan v1\n");
+        for (int i = 0; i < 30; i++) {
+            String name = "scan-" + (1000000000000L + i) + "-" + java.util.UUID.randomUUID() + ".json";
+            Files.writeString(reports.resolve(name), "{\"report\":\".publisher/reports/" + name + "\",\"files\":[]}");
+        }
+        invoke(0, "scan", "--offline", "--config", file.toString());
+        assertEquals("unrelated", Files.readString(foreign));
+        assertFalse(Files.exists(old));
+        try (var files = Files.list(reports)) {
+            assertEquals(30, files.count());
+        }
+    }
+
+    /// 显式生成密钥后构建。快速模式复用属性时仍须重新校验自托管对象。
+    @Test
+    void signedBuild() throws Exception {
+        Path file = template();
+        client(dir);
+        Path keys = dir.resolve("keys");
+        var identity = invoke(0, "keygen", "--output", keys.toString()).getAsJsonObject("data");
+        assertEquals(64, identity.get("fingerprint").getAsString().length());
+        assertFalse(identity.toString().contains("PRIVATE"));
+        invoke(6, "keygen", "--output", keys.toString());
+        Files.writeString(file, Files.readString(file).replace("private_key_env = \"PACK_PRIVATE_KEY_PATH\"",
+                "private_key_file = \"keys/private-key.pem\""));
+        var first = invoke(0, "build", "--config", file.toString(), "--no-external").getAsJsonObject("data");
+        assertEquals(2, first.get("objects").getAsInt());
+        Path output = dir.resolve("dist/staging");
+        assertEquals(64, Files.size(output.resolve("manifest.json.sig")));
+        Path entry = dir.resolve("client/config/中文/test.toml");
+        var time = Files.getLastModifiedTime(entry);
+        Files.writeString(entry, "example = 2");
+        Files.setLastModifiedTime(entry, time);
+        var second = invoke(0, "build", "--config", file.toString(), "--no-external", "--fast", "--details");
+        assertTrue(second.toString().contains("重新计算"));
+        var manifest = JsonParser.parseString(Files.readString(output.resolve("manifest.json"))).getAsJsonObject();
+        var link = manifest.getAsJsonArray("files").get(0).getAsJsonObject().getAsJsonArray("sources").get(0);
+        assertEquals("example = 2", Files.readString(output.resolve(link.getAsJsonObject().get("url").getAsString())));
+        invoke(2, "build", "--offline", "--refresh");
+        invoke(2, "scan", "--no-external", "--refresh");
+    }
+
     /// 仅复制发行 JAR，实际启动 Java 17，保留打开的 stdin 检查非交互行为。
     @Test
     void standalone() throws Exception {
@@ -216,6 +320,10 @@ class PublisherTest {
         JsonObject result = JsonParser.parseString(launch(cwd, "config", "validate", "--json")).getAsJsonObject();
         assertTrue(result.get("success").getAsBoolean());
         assertFalse(Files.exists(cwd.resolve(".publisher")));
+        client(cwd);
+        JsonObject scanned = JsonParser.parseString(launch(cwd, "scan", "--offline", "--json")).getAsJsonObject();
+        assertEquals(1, scanned.getAsJsonObject("data").get("modCount").getAsInt());
+        assertTrue(Files.exists(cwd.resolve(scanned.getAsJsonObject("data").get("report").getAsString())));
     }
 
     /// 子进程输出分流到临时文件以免阻塞。
@@ -230,7 +338,10 @@ class PublisherTest {
         try {
             assertTrue(child.waitFor(15, TimeUnit.SECONDS));
             assertEquals(0, child.exitValue(), Files.readString(err));
-            assertEquals("", Files.readString(err));
+            if (args.length > 0 && args[0].equals("scan"))
+                assertTrue(Files.readString(err).contains("回退自托管"));
+            else
+                assertEquals("", Files.readString(err));
             return Files.readString(out, UTF_8);
         } finally {
             child.destroyForcibly();

@@ -181,6 +181,7 @@ final class Configuration {
                 case "game.loader" -> "legacyfabric|fabric|forge|cleanroom|neoforge|liteloader|quilt";
                 case "rules[].kind" -> "config|resourcepack|shaderpack|script|other";
                 case "rules[].policy" -> "managed|preserve|once";
+                case "sources.verification" -> "metadata|probe";
                 case "sources.strategy" -> "all|first";
                 case "storage.*.type" -> "local|cos";
                 case "targets.*.verification" -> "storage|public";
@@ -194,6 +195,7 @@ final class Configuration {
                 error(key, "需要安全的相对路径");
         }
         if (raw instanceof Long n && (name.equals("config_version") && n != 1
+                || key.startsWith("sources.") && (n < 0 || n > Integer.MAX_VALUE)
                 || key.startsWith("upload.") && (n > Integer.MAX_VALUE || n < (name.equals("max_retries") ? 0 : 1))))
             error(key, "数值超出范围");
         if (raw instanceof TomlArray array) {
@@ -225,7 +227,7 @@ final class Configuration {
         return Arrays.stream(value.split("/", -1)).allMatch(s -> safeName(glob ? s.replace('*', 'x') : s));
     }
 
-    /// 合并项目、共享连接和命令参数。返回只用于展示的脱敏副本。
+    /// 合并项目、共享连接和命令参数。结果可能包含敏感路径，不能直接输出。
     JsonObject load(Path file, Map<String, String> overrides) {
         JsonObject config = read(file, false);
         if (!errors.isEmpty())
@@ -272,6 +274,11 @@ final class Configuration {
         });
         if (!errors.isEmpty())
             return new JsonObject();
+        return config;
+    }
+
+    /// 仅在展示边界脱敏，业务命令保留原始路径。
+    static JsonObject display(JsonObject config) {
         redact(config);
         return config;
     }

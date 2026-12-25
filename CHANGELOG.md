@@ -4,6 +4,10 @@
 
 ## 未发布
 
+- [整合包发布 CLI P2](tools/pack-publisher/README.md) 支持离线扫描、Mod 身份及策略检查，生成带摘要、排除原因和阻塞项的本地报告。
+
+- 整合包发布 CLI P3、P4 支持 Ed25519 签名、自托管快照、双平台匹配、缓存及混合来源构建。通过独立 JAR 与玩家端回环互操作测试，尚不支持上传。
+
 - [整合包发布 CLI P1](tools/pack-publisher/README.md) 支持单 JAR 创建和只读校验配置、展示脱敏结果、查询离线字段规范及输出 JSON。尚不支持扫描或发布。
 
 - 整理[整合包发布 CLI 设计与验收计划](docs/yanyuge/server-pack/publisher-cli.md)，明确独立构建、平台来源、自托管及本地目录和 COS 发布边界。完成 [CLI P0](tools/pack-publisher/README.md) 的 Java 17 独立构建、Wrapper 和四模块依赖配置，尚无可执行发布命令。

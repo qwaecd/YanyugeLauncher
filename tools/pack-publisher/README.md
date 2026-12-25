@@ -1,6 +1,6 @@
 # pack-publisher
 
-独立的 Minecraft 整合包发布工具，首期面向 Yanyuge Server Pack v1。当前 P1 可创建和校验项目配置，暂不支持扫描、构建整合包或发布。
+独立的 Minecraft 整合包发布工具，首期面向 Yanyuge Server Pack v1。当前 P4 支持配置检查、扫描、平台匹配、签名和构建。不会上传或部署。
 
 ## 构建和测试
 
@@ -27,5 +27,28 @@ java -jar $jar config show --target staging
 ```
 
 替换模板中的示例值。默认读取当前目录的 `publisher.toml`，可用 `--config <文件>` 指定。两个配置命令只读，均不读取环境凭据、游戏或密钥文件。成功退出码为 0，内部错误为 1，参数错误为 2，配置错误为 3。诊断写入标准错误。
+
+## 离线扫描
+
+准备好配置中列出的每个输入路径后运行：
+
+```powershell
+java -jar $jar scan --offline --json
+java -jar $jar scan --input ./client --no-external --details
+```
+
+扫描只读输入，在项目的 `.publisher/reports/` 保存完整报告，`.publisher/logs/` 记录每日摘要。输入与工作目录须分离。默认允许查询平台。`--offline` 可复用已有来源缓存，`--no-external` 完全自托管。检查降级的 JAR、排除原因和分发许可。退出码 4 表示扫描阻塞，12 表示工作目录被占用。详见 `docs commands/scan`。
+
+## 构建候选
+
+仅在隔离测试项目且需要新密钥时执行 `java -jar $jar keygen --output ./keys`。生产签名使用已授权的独立密钥，私钥、项目缓存和报告不得放入仓库或发布物。
+
+```powershell
+$env:PACK_PRIVATE_KEY_PATH = (Resolve-Path ./keys/private-key.pem).Path
+java -jar $jar build --target staging --no-external --json
+java -jar $jar docs commands/build
+```
+
+先将示例地址替换为目标实际订阅目录。默认输出 `dist/staging/` 的清单、签名和内容寻址对象。工作区和输出须能同卷原子移动。已识别 Mod 可通过去掉 `--no-external` 使用平台，需复核自托管授权。当前 auto 仅用于未发布候选，固定从 1 开始，不推断已用序号。
 
 详见[配置](../../docs/yanyuge/server-pack/publisher/configuration.md)、[命令](../../docs/yanyuge/server-pack/publisher/commands.md)和[实施计划](../../docs/yanyuge/server-pack/publisher/implementation-plan.md)。

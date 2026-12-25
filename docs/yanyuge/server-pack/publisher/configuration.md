@@ -12,6 +12,8 @@
 
 P1 的 `config validate`、`config show` 子命令后可用 `--input`、`--output`、`--version`、`--changelog-file`、`--target` 临时覆盖。展示路径以项目配置目录为基准，共享连接的相对 root 按声明文件换算。凭据引用、私钥路径、绝对路径和更新说明正文会遮盖。启用 CurseForge 且未配置 API Key 环境变量名时给出警告，`--strict` 下失败。不读取变量值，不检查文件存在性（配置文件本身除外）、实际目录隔离、链接或存储可达性。
 
+P4 来源检查方式和缓存有效期字段见[来源规则](sources.md)。`config validate` 与 `config show` 保持只读，实际的来源查询发生在 scan 或 build。
+
 ## 字段组合示意
 
 以下为 P1 模板示例，文件和环境变量名称仅为占位。[实际模板](../../../../tools/pack-publisher/publisher-cli/src/main/resources/publisher.toml)由 init 创建。运行 `docs config-schema --json` 查看字段、默认值及条件说明。根字段 `development` 默认 false，设为 true 才允许带端口的开发回环 HTTP 地址。也可把示例中的 `[storage.local]` 移到共享文件，在 `[publish]` 下指定 `storage_config = "../storage.toml"`。
