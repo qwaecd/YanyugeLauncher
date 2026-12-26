@@ -9,6 +9,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.ProxySelector;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -33,10 +35,18 @@ final class PlatformClient {
 
     /// 固定端点，测试在包内注入回环服务。
     PlatformClient(URI modrinth, URI curseforge, Duration timeout) {
+        this(modrinth, curseforge, timeout, null);
+    }
+
+    /// 代理不改变目标 URI、凭据范围或重定向策略。
+    PlatformClient(URI modrinth, URI curseforge, Duration timeout, @Nullable InetSocketAddress proxy) {
         this.modrinth = modrinth;
         this.curseforge = curseforge;
         this.timeout = timeout;
-        http = HttpClient.newBuilder().connectTimeout(timeout).followRedirects(HttpClient.Redirect.NEVER).build();
+        var builder = HttpClient.newBuilder().connectTimeout(timeout).followRedirects(HttpClient.Redirect.NEVER);
+        if (proxy != null)
+            builder.proxy(ProxySelector.of(proxy));
+        http = builder.build();
     }
 
     /// 以平台为故障边界，不回显响应或请求头。

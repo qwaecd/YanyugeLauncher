@@ -14,6 +14,18 @@ P1 的 `config validate`、`config show` 子命令后可用 `--input`、`--outpu
 
 P4 来源检查方式和缓存有效期字段见[来源规则](sources.md)。`config validate` 与 `config show` 保持只读，实际的来源查询发生在 scan 或 build。
 
+## 远程校验时限
+
+可选 `[verify]` 用于 `verify --remote`、`publish` 公开复验及 `status` 的公开元数据查询。所有值为 1 到 2147483647 之间的整数秒，命令行覆盖优先。无需升级配置格式，上传 SDK 仍使用 `[upload]` 的独立参数。
+
+| TOML 字段 | 临时覆盖 | 默认秒数 | 范围 |
+| --- | --- | --- | --- |
+| `connect_timeout_seconds` | `--connect-timeout-seconds` | 8 | 建立新连接 |
+| `request_timeout_seconds` | `--request-timeout-seconds` | 30 | 从请求开始到收到响应头，包含连接时间 |
+| `read_timeout_seconds` | `--read-timeout-seconds` | 60 | 收到响应头后读取单个完整响应体，持续收到数据不会续期 |
+
+这些参数也可用于 `config validate` 和 `config show`。例如大文件在收到 HTTP 200 后仍触发读取超时，可将 `verify.read_timeout_seconds` 提高至 300。[命令示例](commands.md#网络参数与诊断)展示了临时覆盖及代理用法。
+
 ## 字段组合示意
 
 以下为 P1 模板示例，文件和环境变量名称仅为占位。[实际模板](../../../../tools/pack-publisher/publisher-cli/src/main/resources/publisher.toml)由 init 创建。运行 `docs config-schema --json` 查看字段、默认值及条件说明。根字段 `development` 默认 false，设为 true 才允许带端口的开发回环 HTTP 地址。也可把示例中的 `[storage.local]` 移到共享文件，在 `[publish]` 下指定 `storage_config = "../storage.toml"`。

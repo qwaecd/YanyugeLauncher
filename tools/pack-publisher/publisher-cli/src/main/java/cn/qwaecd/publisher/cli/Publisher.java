@@ -4,6 +4,8 @@ import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Unmodifiable;
 
+import cn.qwaecd.publisher.core.RemoteFailure;
+import cn.qwaecd.publisher.core.RemoteOptions;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
@@ -14,6 +16,8 @@ import picocli.CommandLine.Model.PositionalParamSpec;
 
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -42,6 +46,12 @@ public final class Publisher {
     private static final @Unmodifiable Map<String, String> OPTIONS = Map.of(
             "--version", "pack.version", "--target", "publish.target", "--input", "input.root",
             "--output", "output.directory", "--changelog-file", "pack.changelog_file");
+
+    /// 只覆盖公开请求，不改变上传 SDK 的超时。
+    private static final @Unmodifiable Map<String, String> TIMEOUTS = Map.of(
+            "--connect-timeout-seconds", "verify.connect_timeout_seconds",
+            "--request-timeout-seconds", "verify.request_timeout_seconds",
+            "--read-timeout-seconds", "verify.read_timeout_seconds");
 
     /// 离线主题白名单，禁止按输入任意读取类路径。
     private static final @Unmodifiable List<String> TOPICS = List.of(
@@ -98,9 +108,33 @@ public final class Publisher {
         return spec;
     }
 
+    /// 不支持代理认证和 URL 其他部分，避免秘密进入命令、配置和日志。
+    private static InetSocketAddress proxyAddress(String value) {
+        var uri = URI.create(value);
+        if (!"http".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
+                || uri.getPort() < 1 || uri.getPort() > 65535 || uri.getRawUserInfo() != null
+                || uri.getRawQuery() != null || uri.getRawFragment() != null
+                || !(uri.getRawPath().isEmpty() || uri.getRawPath().equals("/")))
+            throw new IllegalArgumentException("INVALID_PROXY");
+        return InetSocketAddress.createUnresolved(uri.getHost(), uri.getPort());
+    }
+
+    /// 单次命令的代理参数，避免全局 JVM 属性影响其他调用。
+    private static void proxyOption(CommandSpec spec) {
+        spec.addOption(OptionSpec.builder("--proxy").type(String.class).paramLabel("<http://主机:端口>")
+                .description("本次命令使用的 HTTP 代理，不支持用户名、密码或路径").build());
+    }
+
+    /// 配置预览和公开校验共用秒数覆盖项。
+    private static void timeoutOptions(CommandSpec spec) {
+        TIMEOUTS.forEach((option, path) -> spec.addOption(OptionSpec.builder(option).type(String.class)
+                .paramLabel("<正整数>").description("临时覆盖 " + path).build()));
+    }
+
     /// 根版本与配置覆盖版本分属不同命令。
     private static CommandLine parser() {
         CommandSpec root = spec("publisher", "整合包发布工具。离线操作指南见 docs agent-guide。");
+        proxyOption(root);
         root.addOption(OptionSpec.builder("--version").description("显示工具版本").build());
         root.addSubcommand("init", spec("init", "创建项目模板，不覆盖已有文件"));
         CommandSpec scan = spec("scan", "扫描、按配置匹配平台来源并写入逐文件报告");
@@ -119,8 +153,10 @@ public final class Publisher {
         build.addOption(OptionSpec.builder("--offline").description("禁止联网").build());
         build.addOption(OptionSpec.builder("--no-external").description("全部自托管").build());
         build.addOption(OptionSpec.builder("--details").description("展开逐文件记录").build());
-        for (var command : List.of(scan, build))
+        for (var command : List.of(scan, build)) {
+            proxyOption(command);
             command.addOption(OptionSpec.builder("--refresh").description("忽略来源缓存，重新查询平台").build());
+        }
         build.addOption(OptionSpec.builder("--allow-unchanged").description("即使业务内容相同也生成新候选").build());
         build.addOption(OptionSpec.builder("--fast").description("按路径、大小和修改时间复用摘要").build());
         root.addSubcommand("build", build);
@@ -142,11 +178,16 @@ public final class Publisher {
                 check.addOption(OptionSpec.builder("--dry-run").description("仅读取并计算上传计划").build());
             if (name.equals("verify"))
                 check.addOption(OptionSpec.builder("--remote").description("额外下载并核对公开元数据和所有来源").build());
+            if (!name.equals("diff")) {
+                timeoutOptions(check);
+                proxyOption(check);
+            }
             root.addSubcommand(name, check);
         }
         CommandSpec config = spec("config", "只读检查项目配置");
         for (String name : List.of("validate", "show")) {
             CommandSpec leaf = spec(name, name.equals("show") ? "展示合并后的脱敏配置" : "校验 TOML 和配置规则");
+            timeoutOptions(leaf);
             OPTIONS.forEach((option, key) -> leaf.addOption(OptionSpec.builder(option).type(String.class)
                     .paramLabel("<值>").description("临时覆盖 " + key).build()));
             config.addSubcommand(name, leaf);
@@ -186,6 +227,19 @@ public final class Publisher {
                         .replace("[OPTIONS]", "[选项]").stripTrailing());
             if (flags.containsKey("--debug"))
                 err.println("调试：命令 " + command + "，已启用输出脱敏");
+            @Nullable InetSocketAddress proxy = null;
+            if (flags.containsKey("--proxy")) {
+                if (!List.of("scan", "build", "verify", "publish", "status").contains(command))
+                    return invalid();
+                try {
+                    proxy = proxyAddress(flags.get("--proxy"));
+                } catch (IllegalArgumentException e) {
+                    return finish(2, "INVALID_ARGUMENT", null, List.of("--proxy 需要 http://主机:端口，不能包含凭据、路径或查询参数"));
+                }
+            }
+            if (command.equals("verify") && !flags.containsKey("--remote")
+                    && (proxy != null || TIMEOUTS.keySet().stream().anyMatch(flags::containsKey)))
+                return finish(2, "INVALID_ARGUMENT", null, List.of("verify 使用网络参数时需要 --remote"));
             if (command.equals("publisher")) {
                 if (!flags.containsKey("--version"))
                     return invalid();
@@ -227,6 +281,18 @@ public final class Publisher {
                 return success("已创建项目配置模板");
             }
             Map<String, String> overrides = new HashMap<>();
+            for (var entry : TIMEOUTS.entrySet()) {
+                @Nullable String value = flags.get(entry.getKey());
+                if (value == null)
+                    continue;
+                try {
+                    if (Integer.parseInt(value) < 1)
+                        throw new NumberFormatException();
+                } catch (NumberFormatException e) {
+                    return finish(2, "INVALID_ARGUMENT", null, List.of(entry.getKey() + " 需要 1 至 2147483647 之间的整数秒数"));
+                }
+                overrides.put(entry.getValue(), value);
+            }
             OPTIONS.forEach((option, path) -> {
                 if (flags.containsKey(option))
                     overrides.put(path, flags.get(option));
@@ -242,10 +308,14 @@ public final class Publisher {
                 config.errors.add("严格模式不允许上述警告");
             if (!config.errors.isEmpty())
                 return finish(3, "CONFIG_INVALID", null, config.errors);
-            if (checking)
-                return check(file, result, flags.containsKey("--remote"), flags.containsKey("--dry-run"));
+            if (checking) {
+                var verify = result.getAsJsonObject("verify");
+                var options = new RemoteOptions(verify.get("connect_timeout_seconds").getAsInt(),
+                        verify.get("request_timeout_seconds").getAsInt(), verify.get("read_timeout_seconds").getAsInt(), proxy);
+                return check(file, result, flags.containsKey("--remote"), flags.containsKey("--dry-run"), options);
+            }
             if (command.equals("scan") || command.equals("build"))
-                return scan(file, result, flags);
+                return scan(file, result, flags, proxy);
             return success(command.equals("config show") ? Configuration.display(result) : Map.of("valid", true));
         } catch (CommandLine.ParameterException | InvalidPathException e) {
             return invalid();
@@ -259,8 +329,7 @@ public final class Publisher {
     }
 
     /// 对已落盘的产物独立校验，完全绕过扫描、密钥环境变量和报告写入。
-    private int check(Path file, JsonObject config, boolean remote, boolean dry) {
-        boolean checkingNetwork = false;
+    private int check(Path file, JsonObject config, boolean remote, boolean dry, RemoteOptions options) {
         try {
             Path base = Objects.requireNonNull(file.getParent());
             String name = config.getAsJsonObject("publish").get("target").getAsString();
@@ -276,24 +345,26 @@ public final class Publisher {
             if (command.equals("diff"))
                 return success(checks.diff(target.get("verification").getAsString().equals("storage")));
             if (command.equals("publish") || command.equals("status"))
-                return publish(base, output, name, config, target, keys, checks, dry);
-            checkingNetwork = remote;
-            return success(checks.verify(remote));
+                return publish(base, output, name, config, target, keys, checks, dry, options);
+            return success(checks.verify(remote, options));
+        } catch (RemoteFailure.Unavailable e) {
+            return finish(8, "REMOTE_UNAVAILABLE", null, List.of(e.getMessage()), e.failure);
+        } catch (RemoteFailure.Mismatch e) {
+            return finish(6, "VERIFICATION_FAILED", null, List.of(e.getMessage()), e.failure);
         } catch (cn.qwaecd.publisher.core.VersionConflict e) {
             return conflict(e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return finish(130, "INTERRUPTED", null, List.of("检查已中断"));
         } catch (IOException | java.security.GeneralSecurityException | SecurityException e) {
-            if (checkingNetwork && e instanceof IOException)
-                return finish(8, "REMOTE_UNAVAILABLE", null, List.of("无法完整读取公开地址或文件来源"));
             return finish(6, "VERIFICATION_FAILED", null, List.of("请核对签名、公钥、订阅目录、历史和文件完整性"));
         }
     }
 
     /// 按选择的目标建立连接，私钥及平台配置不参与存储操作。
     private int publish(Path base, Path output, String name, JsonObject config, JsonObject target,
-                        List<java.security.PublicKey> keys, cn.qwaecd.publisher.core.SnapshotChecks checks, boolean dry)
+                        List<java.security.PublicKey> keys, cn.qwaecd.publisher.core.SnapshotChecks checks, boolean dry,
+                        RemoteOptions options)
             throws InterruptedException, java.security.GeneralSecurityException, cn.qwaecd.publisher.core.VersionConflict {
         String storage = target.get("storage").getAsString();
         var connection = config.getAsJsonObject("storage").getAsJsonObject(storage);
@@ -319,7 +390,7 @@ public final class Publisher {
                         credentials.get("secret_id_env").getAsString(), credentials.get("secret_key_env").getAsString(),
                         credentials.has("session_token_env") ? credentials.get("session_token_env").getAsString() : null,
                         upload.get("connect_timeout_seconds").getAsInt(), upload.get("request_timeout_seconds").getAsInt(),
-                        upload.get("max_retries").getAsInt(), upload.get("cache_max_age_seconds").getAsInt());
+                        upload.get("max_retries").getAsInt(), upload.get("cache_max_age_seconds").getAsInt(), options.proxy());
                 destination = "cos:" + region + "/" + bucket + "/" + prefix;
             }
             try (backend) {
@@ -327,9 +398,12 @@ public final class Publisher {
                         storage, storage + ":" + destination, target.get("public_url").getAsString(), List.copyOf(keys),
                         target.get("verification").getAsString().equals("storage"),
                         upload.get("verification").getAsString().equals("full"), upload.get("concurrency").getAsInt());
-                var data = service.run(backend, checks, command.equals("status"), dry);
-                if (data.has("publicPending"))
-                    return finish(10, "PUBLIC_PENDING", data, List.of("已存储，公开复验未通过。检查公开目录后重试同一产物"));
+                var data = service.run(backend, checks, command.equals("status"), dry, options);
+                if (data.has("publicPending")) {
+                    String detail = data.has("publicError") ? data.getAsJsonObject("publicError").get("message").getAsString()
+                            : "公开复验未通过";
+                    return finish(10, "PUBLIC_PENDING", data, List.of("已存储。" + detail + "。检查公开目录后重试同一产物"));
+                }
                 return success(data);
             }
         } catch (cn.qwaecd.publisher.core.VersionConflict e) {
@@ -346,12 +420,12 @@ public final class Publisher {
     }
 
     /// 扫描失败时也返回已写入的报告位置。
-    private int scan(Path file, JsonObject config, Map<String, String> flags) {
+    private int scan(Path file, JsonObject config, Map<String, String> flags, @Nullable InetSocketAddress proxy) {
         try {
             if (flags.containsKey("--no-external"))
                 config.getAsJsonObject("sources").getAsJsonArray("force_local").add("**");
             List<String> errors = new ArrayList<>();
-            @Nullable JsonObject result = new ScanCommand(file, config, command.equals("build"), flags.keySet()).run(path -> {
+            @Nullable JsonObject result = new ScanCommand(file, config, command.equals("build"), flags.keySet(), proxy).run(path -> {
                 if (flags.containsKey("--verbose"))
                     err.println("扫描 " + path);
             }, warnings, errors, flags.containsKey("--strict"), flags.containsKey("--details"));
@@ -427,6 +501,11 @@ public final class Publisher {
 
     /// 所有正常和失败路径统一输出，诊断不会混入 stdout。
     private int finish(int exit, String code, @Nullable Object data, List<String> messages) {
+        return finish(exit, code, data, messages, null);
+    }
+
+    /// 保持既有退出码和错误类型，远端校验错误额外标明受影响的相对路径和原因。
+    private int finish(int exit, String code, @Nullable Object data, List<String> messages, @Nullable RemoteFailure failure) {
         warnings.forEach(w -> err.println("警告：" + w));
         messages.forEach(m -> err.println(code + "：" + m));
         boolean unchanged = data instanceof JsonObject obj && command.equals("build")
@@ -443,6 +522,11 @@ public final class Publisher {
             result.add("warnings", JSON.toJsonTree(warnings));
             result.add("errors", JSON.toJsonTree(messages.stream()
                     .map(m -> Map.of("code", code, "message", m, "retryable", exit == 10 || code.equals("STORAGE_IO"))).toList()));
+            if (failure != null) {
+                var error = result.getAsJsonArray("errors").get(0).getAsJsonObject();
+                error.addProperty("path", failure.path());
+                error.addProperty("reason", failure.reason());
+            }
             out.println(JSON.toJson(result));
         } else if (data != null) {
             if (unchanged)

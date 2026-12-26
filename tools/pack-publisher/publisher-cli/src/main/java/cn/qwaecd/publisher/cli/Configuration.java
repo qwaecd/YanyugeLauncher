@@ -196,6 +196,7 @@ final class Configuration {
         }
         if (raw instanceof Long n && (name.equals("config_version") && n != 1
                 || key.startsWith("sources.") && (n < 0 || n > Integer.MAX_VALUE)
+                || key.startsWith("verify.") && (n < 1 || n > Integer.MAX_VALUE)
                 || key.startsWith("upload.") && (n > (name.endsWith("timeout_seconds") ? Integer.MAX_VALUE / 1000 : Integer.MAX_VALUE) || n < (name.equals("max_retries") ? 0 : 1))))
             error(key, "数值超出范围");
         if (raw instanceof TomlArray array) {
@@ -243,7 +244,11 @@ final class Configuration {
             int dot = path.indexOf('.');
             if (path.equals("pack.changelog_file"))
                 pack.remove("changelog");
-            config.getAsJsonObject(path.substring(0, dot)).addProperty(path.substring(dot + 1), value);
+            var section = config.getAsJsonObject(path.substring(0, dot));
+            if (path.startsWith("verify."))
+                section.addProperty(path.substring(dot + 1), Integer.parseInt(value));
+            else
+                section.addProperty(path.substring(dot + 1), value);
         });
         JsonObject signing = config.getAsJsonObject("signing");
         if (signing.has("private_key_env") && signing.has("private_key_file")

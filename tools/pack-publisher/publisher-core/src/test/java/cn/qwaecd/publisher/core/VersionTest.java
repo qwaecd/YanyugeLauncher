@@ -135,7 +135,12 @@ class VersionTest {
             var job = request("dev", 0, "v1");
             SnapshotBuilder.build(job, Map.of());
             var service = new Publication(job.output(), job.work(), "dev", "local", "site", url, keys, false, false, 1);
-            assertTrue(service.run(site, checks(job), false, false).get("publicPending").getAsBoolean());
+            var pending = service.run(site, checks(job), false, false);
+            assertTrue(pending.get("publicPending").getAsBoolean());
+            assertEquals("manifest.json", pending.getAsJsonObject("publicError").get("path").getAsString());
+            var status = service.run(site, checks(job), true, true);
+            assertEquals("UNAVAILABLE", status.get("publicState").getAsString());
+            assertEquals("HTTP_ERROR", status.getAsJsonObject("publicError").get("reason").getAsString());
             assertEquals("STORED", checks(job).diff(true).baseline());
             assertEquals("NONE", checks(job).diff(false).baseline());
             server.createContext("/pack/", exchange -> {

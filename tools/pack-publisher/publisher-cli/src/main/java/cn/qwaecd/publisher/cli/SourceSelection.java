@@ -13,6 +13,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -35,7 +36,7 @@ final class SourceSelection {
     private final String mode;
 
     /// 只在平台已启用且允许联网时解析配置指定的变量。
-    SourceSelection(JsonObject settings, Set<String> flags, Path cache) {
+    SourceSelection(JsonObject settings, Set<String> flags, Path cache, @Nullable InetSocketAddress proxy) {
         @Unmodifiable List<String> providers = settings.getAsJsonArray("providers").asList().stream()
                 .map(v -> v.getAsString()).filter(id -> settings.getAsJsonObject(id).get("enabled").getAsBoolean()).toList();
         boolean offline = flags.contains("--offline");
@@ -52,7 +53,7 @@ final class SourceSelection {
         var options = new PlatformResolver.Options(providers, settings.get("strategy").getAsString().equals("first"),
                 offline, flags.contains("--refresh"), probe, Duration.ofDays(settings.get("success_ttl_days").getAsLong()),
                 Duration.ofHours(settings.get("miss_ttl_hours").getAsLong()));
-        resolver = new PlatformResolver(cache, options, apiKey);
+        resolver = new PlatformResolver(cache, options, apiKey, proxy);
     }
 
     /// 明确未命中只触发文件级回退，错误平台不妨碍另一平台命中。

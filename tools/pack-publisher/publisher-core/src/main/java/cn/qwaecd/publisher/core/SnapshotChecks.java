@@ -74,6 +74,11 @@ public final class SnapshotChecks {
 
     /// 可选远端读取仅在本地信任和完整性检查通过后进行。
     public Verification verify(boolean remote) throws IOException, GeneralSecurityException, InterruptedException {
+        return verify(remote, RemoteOptions.DEFAULT);
+    }
+
+    /// 本地校验不创建网络客户端，远程请求使用本次命令指定的超时与代理。
+    public Verification verify(boolean remote, RemoteOptions options) throws IOException, GeneralSecurityException, InterruptedException {
         var objects = new HashSet<String>();
         int external = 0;
         var files = current.json().getAsJsonArray("files");
@@ -84,7 +89,7 @@ public final class SnapshotChecks {
             else
                 external += file.getAsJsonArray("sources").size();
         }
-        int checked = remote ? RemoteVerification.check(url, current) : 0;
+        int checked = remote ? RemoteVerification.check(url, current, false, options) : 0;
         return new Verification(current.json().get("id").getAsString(), current.json().get("version").getAsString(),
                 current.revision(), current.hash(), files.size(), objects.size(), external, remote, checked);
     }

@@ -31,6 +31,25 @@ P6–P8 支持 `inspect <目录> [--public-key <文件> --public-url <目录地�
 | `keygen --output <目录>` | 显式生成独立签名密钥，见[密钥要求](manifest-signing.md) |
 | `docs` | 离线查看内置中文文档，不要求配置或网络 |
 
+## 网络参数与诊断
+
+```powershell
+java -jar $jar verify --target dev --remote --proxy http://127.0.0.1:10809 --connect-timeout-seconds 20 --request-timeout-seconds 120 --read-timeout-seconds 300 --json
+```
+
+`--proxy http://主机:端口` 可放在根命令或对应子命令后，不能重复。按需传给 `scan` 和 `build` 的平台匹配与探测、`verify --remote` 的所有公开请求、`publish` 和 `status` 的 COS SDK 及公开请求。仅支持无认证 HTTP 代理，禁止用户信息、额外路径、查询和片段。不写入配置、报告或全局 JVM 属性。未设置时沿用客户端默认行为，离线扫描和构建仍不联网。本地 `verify` 不接受网络选项。
+
+[三个时限](configuration.md#远程校验时限)分开配置。远程复验在第一个失败文件处停止，保留原退出码。终端和 `errors[].message` 给出相对路径和具体说明，`errors[].path`、`errors[].reason` 便于自动化处理。
+
+| 退出码 | 原因 | 处理 |
+| --- | --- | --- |
+| 8 | `CONNECT_TIMEOUT`、`REQUEST_TIMEOUT`、`READ_TIMEOUT` | 分别核对连接、等待响应头、读取完整响应体的时限 |
+| 8 | `CONNECT_FAILED`、`DNS_ERROR`、`TLS_ERROR`、`REQUEST_FAILED`、`READ_FAILED` | 检查代理端口、域名解析、证书和网络中断情况 |
+| 8 | `HTTP_ERROR` | 按消息里的实际 HTTP 状态码检查地址、权限或重定向 |
+| 6 | `SIZE_MISMATCH`、`SHA256_MISMATCH` | 对照已验签清单检查对象是否缺失字节、过长或内容损坏 |
+
+`publish` 公开复验重试耗尽时仍保留 STORED 和退出码 10，`status` 仍按 `publicState` 区分不可访问和未通过验证。两者在 `data.publicError` 中暴露同一组脱敏字段。状态查询收到无法验签或解析的公开元数据时使用 `INVALID_METADATA`。
+
 ## 输出与错误（Q89–Q94）
 
 简体中文提示、帮助与说明，UTF-8 输入输出，英文命令、参数、配置键、错误码及 JSON 字段。MVP 不引入多语言框架。正常结果和帮助写 stdout，进度、警告、诊断及调试日志写 stderr。`--quiet` 隐藏普通进度，`--verbose` 展示文件过程，`--debug` 仅增加脱敏诊断，`--no-color` 关闭颜色。重定向时自动禁用颜色与动态进度。

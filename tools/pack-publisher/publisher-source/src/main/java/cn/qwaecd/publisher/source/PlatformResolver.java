@@ -10,6 +10,7 @@ import cn.qwaecd.publisher.core.SourceResolver;
 import com.google.gson.Gson;
 
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -59,8 +60,13 @@ public final class PlatformResolver implements SourceResolver {
 
     /// 生产适配器固定使用两个官方 HTTPS 入口。
     public PlatformResolver(Path cache, Options options, @Nullable String apiKey) {
+        this(cache, options, apiKey, null);
+    }
+
+    /// 显式代理用于本次平台匹配和直链探测。
+    public PlatformResolver(Path cache, Options options, @Nullable String apiKey, @Nullable InetSocketAddress proxy) {
         this(cache, options, apiKey, Clock.systemUTC(), new PlatformClient(URI.create("https://api.modrinth.com/"),
-                URI.create("https://api.curseforge.com/"), Duration.ofSeconds(10)));
+                URI.create("https://api.curseforge.com/"), Duration.ofSeconds(10), proxy));
     }
 
     /// 测试注入本地服务和固定时间。

@@ -15,6 +15,7 @@ import com.qcloud.cos.model.*;
 import com.qcloud.cos.region.Region;
 
 import java.io.*;
+import java.net.InetSocketAddress;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.Supplier;
@@ -37,6 +38,13 @@ public final class CosStorage implements StorageBackend {
     public static CosStorage open(String bucket, String region, String prefix, String idEnv, String keyEnv,
                                   @Nullable String tokenEnv, int connect, int request, int retries, int maxAge)
             throws IOException {
+        return open(bucket, region, prefix, idEnv, keyEnv, tokenEnv, connect, request, retries, maxAge, null);
+    }
+
+    /// 代理仅传给当前 SDK 实例，COS 请求仍使用 HTTPS。
+    public static CosStorage open(String bucket, String region, String prefix, String idEnv, String keyEnv,
+                                  @Nullable String tokenEnv, int connect, int request, int retries, int maxAge,
+                                  @Nullable InetSocketAddress proxy) throws IOException {
         if (!bucket.matches("[a-z0-9][a-z0-9-]*-[0-9]+") || !region.matches("[a-z]+-[a-z0-9-]+"))
             throw new IllegalArgumentException("INVALID_ENDPOINT");
         StorageBackend.prefix(prefix);
@@ -46,6 +54,10 @@ public final class CosStorage implements StorageBackend {
                 : new BasicSessionCredentials(id, key, credential(tokenEnv));
         var config = new ClientConfig(new Region(region));
         config.setHttpProtocol(HttpProtocol.https);
+        if (proxy != null) {
+            config.setHttpProxyIp(proxy.getHostString());
+            config.setHttpProxyPort(proxy.getPort());
+        }
         config.setRedirectsEnabled(false);
         config.setChangeEndpointRetry(false);
         config.setMaxErrorRetry(0);

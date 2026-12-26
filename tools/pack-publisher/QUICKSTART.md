@@ -42,6 +42,14 @@ java -jar .\pack-publisher.jar publish --target $target
 
 看到 **`PUBLISHED`** 表示公开复验通过。`STORED` 只确认存储端写入成功。若退出码为 10，保留原产物，检查公开地址和缓存后重试同一条发布命令。其他中断先查 `java -jar .\pack-publisher.jar docs recovery`。
 
+如果需要逐一下载并检查包括 Modrinth 等外部来源在内的文件，可以在发布后执行下列只读命令。将端口换成本机 HTTP 代理的实际端口，直连时省略代理选项。
+
+```powershell
+java -jar .\pack-publisher.jar verify --target $target --remote --read-timeout-seconds 300 --proxy http://127.0.0.1:10809 --json
+```
+
+出现错误时查看 `errors[0].path` 和 `errors[0].reason`。更多参数见 `docs commands/verify`。
+
 ## 二、交给 Agent 操作
 
 先由负责人准备好工作目录、凭据和授权范围。将下面这段复制给 Agent，补齐方括号内容。具体步骤由 Agent 从手头的 JAR 读取。

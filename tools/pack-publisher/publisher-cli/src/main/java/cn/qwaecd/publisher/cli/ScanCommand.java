@@ -20,6 +20,7 @@ import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.OverlappingFileLockException;
+import java.net.InetSocketAddress;
 import java.nio.file.*;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -54,6 +55,8 @@ final class ScanCommand {
 
     /// 命令级来源及快速模式开关。
     private final @Unmodifiable Set<String> flags;
+    /// 仅用于平台请求，不进入扫描配置和报告。
+    private final @Nullable InetSocketAddress proxy;
 
     /// 从字段数组复制字符串。
     private static @Unmodifiable List<String> list(JsonObject section, String name) {
@@ -66,7 +69,8 @@ final class ScanCommand {
     }
 
     /// 解析相对路径，私钥只记录保护位置，不读取内容。
-    ScanCommand(Path file, JsonObject config, boolean build, Set<String> flags) {
+    ScanCommand(Path file, JsonObject config, boolean build, Set<String> flags, @Nullable InetSocketAddress proxy) {
+        this.proxy = proxy;
         this.flags = Set.copyOf(flags);
         this.config = config;
         this.build = build;
@@ -131,7 +135,7 @@ final class ScanCommand {
         Path cachePath = work.resolve("cache");
         var cache = new ScanCache(cachePath, fast);
         var result = PackScanner.scan(request, progress, cache);
-        var selection = new SourceSelection(config.getAsJsonObject("sources"), flags, cachePath);
+        var selection = new SourceSelection(config.getAsJsonObject("sources"), flags, cachePath, proxy);
         result.warnings().forEach(w -> warnings.add(message(w)));
         result.errors().forEach(e -> errors.add(message(e)));
         selection.resolve(request.root(), result, warnings, errors);

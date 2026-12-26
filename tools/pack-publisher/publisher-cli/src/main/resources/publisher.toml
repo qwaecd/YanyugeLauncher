@@ -61,3 +61,9 @@ verification = "storage"
 [storage.local]
 type = "local"
 root = "./staging"
+
+# 公开校验的可选超时，单位为秒。慢速网络可将 read_timeout_seconds 调到 300。
+# [verify]
+# connect_timeout_seconds = 8
+# request_timeout_seconds = 30
+# read_timeout_seconds = 60

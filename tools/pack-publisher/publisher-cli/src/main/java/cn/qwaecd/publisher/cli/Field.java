@@ -3,6 +3,7 @@ package cn.qwaecd.publisher.cli;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Unmodifiable;
+import cn.qwaecd.publisher.core.RemoteOptions;
 
 import com.google.gson.annotations.SerializedName;
 import java.util.List;
@@ -72,6 +73,9 @@ record Field(String path, String type, boolean required,
             option("storage.*.credentials.secret_id_env", "string", null, "COS 必填 SecretId 环境变量名"),
             option("storage.*.credentials.secret_key_env", "string", null, "COS 必填 SecretKey 环境变量名"),
             option("storage.*.credentials.session_token_env", "string", null, "COS 临时凭据令牌环境变量名"),
+            option("verify.connect_timeout_seconds", "integer", RemoteOptions.DEFAULT.connectSeconds(), "公开校验连接超时秒数"),
+            option("verify.request_timeout_seconds", "integer", RemoteOptions.DEFAULT.requestSeconds(), "公开校验等待响应头超时秒数"),
+            option("verify.read_timeout_seconds", "integer", RemoteOptions.DEFAULT.readSeconds(), "公开校验单文件完整响应体读取时限秒数"),
             option("upload.cache_max_age_seconds", "integer", 31536000, "内容对象缓存秒数"),
             option("upload.concurrency", "integer", 4, "并发数"),
             option("upload.max_retries", "integer", 3, "最大重试次数"),

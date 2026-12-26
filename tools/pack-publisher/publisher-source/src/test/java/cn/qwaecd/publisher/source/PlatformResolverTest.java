@@ -111,6 +111,19 @@ class PlatformResolverTest {
                 new PlatformClient(endpoint, endpoint, Duration.ofSeconds(3)));
     }
 
+    /// 显式代理接收平台请求，缓存和后续默认客户端不继承代理。
+    @Test
+    void proxyIsPerClient() throws Exception {
+        var destination = URI.create("http://127.0.0.1:1/");
+        var client = new PlatformClient(destination, destination, Duration.ofSeconds(3), server.getAddress());
+        var identity = FileIdentity.read(root.resolve("mod.jar"), HASH, 3, true);
+        assertEquals("MATCH", client.query("curseforge", identity, token).status());
+        assertEquals(1, calls.get());
+        var direct = new PlatformClient(endpoint, endpoint, Duration.ofSeconds(3));
+        assertEquals("MATCH", direct.query("modrinth", identity, null).status());
+        assertEquals(2, calls.get());
+    }
+
     /// 使用稳定的输入进行一次双平台查询。
     private @Unmodifiable List<Attempt> query(boolean first, boolean offline, boolean refresh) throws Exception {
         return resolver(first, offline, refresh, token).resolve(root.resolve("mod.jar"), HASH, 3);

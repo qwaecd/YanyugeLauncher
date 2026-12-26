@@ -24,20 +24,26 @@ public record Publication(Path output, Path work, String target, String storage,
     /// 只读操作不触碰锁文件。写入获得锁后重新校验候选。
     public JsonObject run(StorageBackend backend, SnapshotChecks checks, boolean status, boolean dry)
             throws IOException, GeneralSecurityException, InterruptedException {
+        return run(backend, checks, status, dry, RemoteOptions.DEFAULT);
+    }
+
+    /// 公开地址校验沿用本次命令的网络策略，存储连接独立配置。
+    public JsonObject run(StorageBackend backend, SnapshotChecks checks, boolean status, boolean dry, RemoteOptions options)
+            throws IOException, GeneralSecurityException, InterruptedException {
         if (status || dry)
-            return execute(backend, checks.current, status, true);
+            return execute(backend, checks.current, status, true, options);
         ScanPaths.createDirectory(work);
         try (var channel = FileChannel.open(work.resolve("work.lock"), CREATE, WRITE, NOFOLLOW_LINKS);
              @Nullable FileLock lock = channel.tryLock()) {
             if (lock == null)
                 throw new OverlappingFileLockException();
             SnapshotBuilder.verify(output, keys, url, checks.current.raw());
-            return execute(backend, checks.current, false, false);
+            return execute(backend, checks.current, false, false, options);
         }
     }
 
     /// 元数据切换是最后一步，任何对象验证失败均不得提交。
-    private JsonObject execute(StorageBackend backend, SignedManifest candidate, boolean status, boolean dry)
+    private JsonObject execute(StorageBackend backend, SignedManifest candidate, boolean status, boolean dry, RemoteOptions options)
             throws IOException, GeneralSecurityException, InterruptedException {
         var history = new PublicationHistory(work, url, keys);
         history.read().check(candidate);
@@ -49,7 +55,7 @@ public record Publication(Path output, Path work, String target, String storage,
         result.addProperty("version", candidate.json().get("version").getAsString());
         result.addProperty("manifestSha256", candidate.hash());
         if (status)
-            return status(result, history, initial, candidate);
+            return status(result, history, initial, candidate, options);
         @Nullable Path pending = journal.resume(initial);
         result.addProperty("recovering", pending != null);
         boolean same = initial.same(MetadataPair.of(candidate));
@@ -96,12 +102,14 @@ public record Publication(Path output, Path work, String target, String storage,
         if (!storageOnly) {
             for (int attempt = 0; attempt < 3; attempt++) {
                 try {
-                    RemoteVerification.check(url, candidate, true);
+                    RemoteVerification.check(url, candidate, true, options);
                     result.addProperty("publicVerified", true);
                     break;
                 } catch (IOException | GeneralSecurityException failure) {
                     if (attempt < 2)
                         Thread.sleep(500L << attempt);
+                    else
+                        publicError(result, failure);
                 }
             }
             if (result.get("publicVerified").getAsBoolean()) {
@@ -130,8 +138,17 @@ public record Publication(Path output, Path work, String target, String storage,
             throw new VersionConflict("REMOTE_CHANGED");
     }
 
+    /// 只在最终失败时写入安全诊断，不保存 URL 或底层异常。
+    private static void publicError(JsonObject result, Exception failure) {
+        if (failure instanceof RemoteFailure.Unavailable network)
+            result.add("publicError", new com.google.gson.Gson().toJsonTree(network.failure));
+        else if (failure instanceof RemoteFailure.Mismatch mismatch)
+            result.add("publicError", new com.google.gson.Gson().toJsonTree(mismatch.failure));
+    }
+
     /// 查询不尝试修复半对元数据。
-    private JsonObject status(JsonObject result, PublicationHistory history, MetadataPair pair, SignedManifest candidate)
+    private JsonObject status(JsonObject result, PublicationHistory history, MetadataPair pair, SignedManifest candidate,
+                              RemoteOptions options)
             throws IOException, InterruptedException {
         result.addProperty("storageConnected", true);
         try {
@@ -153,14 +170,16 @@ public record Publication(Path output, Path work, String target, String storage,
             }
         }
         try {
-            var remote = RemoteVerification.metadata(url, keys);
+            var remote = RemoteVerification.metadata(url, keys, options);
             result.addProperty("publicRevision", remote.revision());
             result.addProperty("publicVersion", remote.json().get("version").getAsString());
             result.addProperty("publicState", Arrays.equals(candidate.raw(), remote.raw()) ? "SYNCED" : "DIFFERENT");
         } catch (GeneralSecurityException e) {
             result.addProperty("publicState", "INVALID");
+            publicError(result, e);
         } catch (IOException e) {
             result.addProperty("publicState", "UNAVAILABLE");
+            publicError(result, e);
         }
         return result;
     }

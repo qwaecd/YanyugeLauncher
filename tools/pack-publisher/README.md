@@ -60,6 +60,29 @@ java -jar $jar diff --target staging --json
 
 两项检查均不写入项目，无需私钥或游戏输入。verify 默认只检查本地产物，显式 `--remote` 还会下载公开元数据及各文件来源。diff 对比最后可信历史，新增托管体积按摘要去重。baseline 为 NONE 表示没有符合条件的本地历史，无法据此判断线上是否已有发布。inspect dist/staging 可在没有项目时离线预览，默认不验证签名。
 
+## 远程校验与代理
+
+对已发布的候选运行完整检查，按实际目标名和本机端口修改命令。无需代理时省略 `--proxy`。
+
+```powershell
+java -jar $jar verify --target staging --remote --proxy http://127.0.0.1:10809 --connect-timeout-seconds 20 --request-timeout-seconds 120 --read-timeout-seconds 300 --json
+```
+
+可将经常使用的秒数写入 `publisher.toml`。命令行优先，省略整张表时使用下列默认值。
+
+```toml
+[verify]
+connect_timeout_seconds = 8
+request_timeout_seconds = 30
+read_timeout_seconds = 60
+```
+
+每项为正整数秒。等待响应头的时限包含建立连接的时间。读取时限从收到响应头开始，限制单个文件的完整读取时间，持续收到数据也不会重新计时。慢速大文件可先调高 `read_timeout_seconds`。这些设置也用于 `publish` 的公开复验和 `status` 的公开查询，COS 上传的超时参数仍在 `[upload]`。
+
+`scan`、`build`、`verify --remote`、`publish` 和 `status` 接受单次有效的 `--proxy http://主机:端口`。按命令作用于平台、COS 和公开下载。代理地址不能带账号、密码、路径、查询参数或片段。HTTPS 目标仍校验证书，离线命令仍不联网。
+
+先看 `errors[0].path` 和 `reason`。例如 `READ_TIMEOUT` 表示响应体读取超时，`HTTP_ERROR` 的消息含状态码。长度或 SHA-256 不符仍以退出码 6 失败，网络失败为 8。发布或状态查询的公开校验问题见 `data.publicError`。排除网络问题后可以直接对原候选重新校验。
+
 ## 发布与恢复
 
 确认可读取目标后运行预演。正式发布前检查分发授权、存储路径和签名绑定的公开地址。不同机器向同一目标操作时须协调为单发布者。
