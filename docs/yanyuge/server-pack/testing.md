@@ -14,9 +14,27 @@
 .\gradlew.bat :HMCL:test --tests 'xin.yanyuge.launcher.modpack.*'
 ```
 
-核对测试报告中的跳过项。PackProgressTest 依赖 JavaFX 成功初始化。自动化测试使用受控网络和合成组件，无法替代真实账号、图形界面和生产站点验证。
+核对测试报告中的跳过项。PackProgressTest 和设置页交互测试依赖 JavaFX 成功初始化。自定义订阅交互、安装和更新测试需要开发构建。自动化测试使用受控网络和合成组件，无法替代真实账号和生产站点验证。
 
-### 可选的 Windows 本机演示
+### 开发构建与发布 CLI 联调
+
+在 `tools/pack-publisher` 下执行 `.\gradlew.bat :publisher-cli:shadowJar`，回到仓库根目录按[互操作测试](publisher/implementation-plan.md)设置 `YANYUGE_TEST_PUBLISHER_JAR`。使用临时合成素材、独立密钥和回环 HTTP，保持 `YANYUGE_TEST_PUBLIC_PACK` 未设置。
+
+```powershell
+.\gradlew.bat :HMCL:test :HMCL:jar checkstyle checkTranslations --continue
+```
+
+- [PackBuildTest](../../../HMCL/src/test/java/xin/yanyuge/launcher/modpack/subscription/PackBuildTest.java) 隔离构建标记，核对默认目录和自定义入口的限制。
+- [PackSubscriptionTest](../../../HMCL/src/test/java/xin/yanyuge/launcher/modpack/subscription/PackSubscriptionTest.java) 用真实 JavaFX 控件验证草稿与保存分离，预览只发送两次元数据请求。另用合成组件验证非默认目录首装、设置重读、恢复默认后原实例升级、Mod 权限、错钥和跨目录隔离。
+- [PublisherInteropTest](../../../HMCL/src/test/java/xin/yanyuge/launcher/modpack/subscription/PublisherInteropTest.java) 使用独立 CLI JAR 生成公钥 PEM 与四版合成发布。开发构建从同一个 PEM 调用设置页预览并通过自定义订阅验签。
+
+本次开发构建在 Windows 上使用 Gradle 9.9.3、JDK 21 和缓存依赖离线运行上述检查。HMCL 共 571 项，560 通过，11 跳过，零失败。跳过项为 GameDirectoriesTest 1 项、原生窗口相关 9 项和未指定远程 COS 测试数据的 PublisherPublicTest 1 项。独立 JAR 回环联调、checkstyle、checkTranslations 和开发 JAR 打包通过，仍有 JavaFX 模块和 Shadow 重复条目警告。隔离工作区实测开发 JAR 的通用设置页保存、重启回填、恢复默认以及启动器窗口和仓库初始化。构建限制通过临时元数据测试，未制作正式签名包，未验证远程测试地址、真实游戏下载或进服。
+
+人工联调使用隔离的工作目录、HMCL_USER_HOME、HMCL_LOCAL_HOME、Java 用户目录和临时目录。启动开发 JAR，通过[通用设置](installation.md#开发构建联调)验证指定测试地址，核对公钥指纹。分别测试首装和保持同一目录与密钥的下一版本，再恢复默认，检查测试实例仍可更新。远程演练见[预发布 HTTPS 验收](deployment.md)。
+
+### 旧版 Windows 本机演示记录
+
+以下步骤记录旧版脚本的使用方式。该脚本依赖改写接入类副本，当前开发构建请直接使用设置页。
 
 仅在已有忽略目录 `temp/pack-lab/` 时适用。它是临时联调工具，不随 Git 分发。依赖 Python 3.12、cryptography、JDK 21、JavaFX 21 和当前提交的开发 JAR。脚本在临时目录编译接入类副本，使用独立测试公钥和 `http://127.0.0.1:18961/main/`。普通 JAR 不加载这些覆盖类。脚本只在本机提供文件，仍执行签名和摘要校验。
 
@@ -26,10 +44,6 @@
 4. real 模式只放经过筛选的客户端素材。修改同目录设置中的 mode、revision、optionalIds、modIds 和 policies 后重新 prepare、check，升级时再 use 对应新序号。脚本只生成本地 HTTP 来源，不能据此推断平台分发、授权或生产部署可用。
 
 数据目录集中后，已重新生成并校验三版 demo，实测新入口打开启动器并完成仓库刷新，核对了配置、日志、缓存和临时目录。未在新目录重跑完整游戏下载和启动。上面的跨版本手工步骤为待执行用例。
-
-### 没有本机脚本时
-
-自动化复测直接用上面的 Gradle 命令。需要重建人工演示时，可参考下方 parallelChannels 的回环服务和 [PackTrust.development](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackTrust.java) 设计独立开发入口，向 PackLaunch、PackStartup、PackModAccess 提供一致的临时信任配置。使用隔离的工作目录、HMCL_USER_HOME、HMCL_LOCAL_HOME、Java 用户目录和临时目录。按[清单](manifest-v1.md)生成同一 id 和组件的三个完整快照，按[协议](security.md)对各自原始字节和同一个订阅地址签名，服务只切换当前快照。也可直接走[预发布 HTTPS 演练](deployment.md)。不要在发行构建开放回环例外。
 
 ## P9 后续回归 · 取消响应
 

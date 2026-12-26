@@ -70,6 +70,7 @@ import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Unmodifiable;
 import xin.yanyuge.launcher.modpack.subscription.PackModAccess;
 import xin.yanyuge.launcher.modpack.subscription.PackModAccess.Action;
+import xin.yanyuge.launcher.modpack.subscription.PackSettings;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -356,12 +357,13 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
         }
         this.modManager = modManager;
 
+        var packs = PackSettings.current();
         CompletableFuture.supplyAsync(() -> {
             lock.lock();
             try {
                 modManager.refresh();
                 var files = modManager.getLocalFiles();
-                return pair(PackModAccess.load(instance, files), files.stream().map(ModInfoObject::new).toList());
+                return pair(PackModAccess.load(instance, files, packs), files.stream().map(ModInfoObject::new).toList());
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             } finally {

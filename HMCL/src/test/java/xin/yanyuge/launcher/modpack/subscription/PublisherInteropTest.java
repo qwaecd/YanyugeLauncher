@@ -10,6 +10,7 @@ import org.jetbrains.annotations.Unmodifiable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
+import xin.yanyuge.launcher.Distribution;
 import xin.yanyuge.launcher.modpack.download.PackDownloads;
 
 import java.net.InetSocketAddress;
@@ -72,7 +73,11 @@ class PublisherInteropTest {
             String other = mod(root.resolve("client/mods/other.jar"), "other", true, root);
             run(root, "build", "--offline");
             publish(root, 4);
-            var trust = PackTrust.development(List.of(key), true);
+            var source = PackSettings.Subscription.parse(base.toString(), Files.readString(root.resolve("keys/public-key.pem")));
+            assertEquals(key, source.publicKey());
+            var trust = Distribution.DEVELOPMENT ? PackTrust.custom(source) : PackTrust.development(List.of(key), true);
+            if (Distribution.DEVELOPMENT)
+                assertTrue(PackSettingsPane.preview(source).contains("revision 1"));
             var client = new PackClient(trust);
             var first = client.fetch(base);
             assertEquals(1, first.manifest().revision());

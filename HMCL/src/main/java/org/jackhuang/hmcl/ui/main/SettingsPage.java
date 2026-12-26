@@ -150,6 +150,10 @@ public final class SettingsPage extends ScrollPane {
                 rootPane.getChildren().addAll(ComponentList.createComponentListTitle(i18n("settings.launcher.language")), languagePaneList);
             }
 
+            if (xin.yanyuge.launcher.Distribution.DEVELOPMENT) {
+                rootPane.getChildren().add(new xin.yanyuge.launcher.modpack.subscription.PackSettingsPane(settings()));
+            }
+
             {
                 ComponentList miscPaneList = new ComponentList();
 
