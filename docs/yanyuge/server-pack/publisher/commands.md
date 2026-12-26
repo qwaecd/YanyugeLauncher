@@ -14,7 +14,7 @@ P5 已实现 `build --allow-unchanged`、`verify [--remote]` 和 `diff`。两个
 
 P6–P8 支持 `inspect <目录> [--public-key <文件> --public-url <目录地址>]`，两项验签参数必须同时出现或同时省略。publish、status 与 verify 共用目标和输出覆盖参数，要求本地候选及可信公钥。status 成功表示查询完成，需单独检查 storageState、publicState、pendingTransaction。publish --dry-run 只读，正式发布返回 STORED 或 PUBLISHED。退出 10 时保留 data 和 publicPending。
 
-以下是 MVP 的 `java -jar pack-publisher-0.1.0.jar <命令>` 接口。无参数显示中文帮助，支持根及子命令 `--help`、根 `--version`。不弹窗、不读控制台输入，参数缺失或歧义明确失败。每项外部写入须由对应命令显式触发。
+以下是 MVP 的 `java -jar pack-publisher-0.1.0.jar <命令>` 接口。无参数显示中文帮助，支持根及子命令 `--help`、根 `--version`。不弹窗，默认不读控制台输入，参数缺失或歧义明确失败。每项外部写入须由对应命令显式触发。
 
 | 命令 | 行为与边界 |
 |---|---|
@@ -29,7 +29,11 @@ P6–P8 支持 `inspect <目录> [--public-key <文件> --public-url <目录地�
 | `publish` | 仅发布已有产物或恢复同一事务。`--target` 选目标，`--dry-run` 只读预演 |
 | `status` | 只读检查目标、版本差异、可访问性和未完成事务 |
 | `keygen --output <目录>` | 显式生成独立签名密钥，见[密钥要求](manifest-signing.md) |
+| `key export --input <目录> --output <文件.zip>` | 验证已有密钥配对并新建加密 ZIP，只包含两个密钥文件 |
+| `key import --input <文件.zip> --output <目录> [--fingerprint <SHA-256>]` | 核验后恢复原始文件，拒绝覆盖。详见[交接约定](manifest-signing.md#签名密钥交接) |
 | `docs` | 离线查看内置中文文档，不要求配置或网络 |
+
+`key export` 和 `key import` 默认从 `PACK_KEY_ARCHIVE_PASSWORD` 读取口令，`--password-env <变量名>` 可指定其他变量。人工交接可显式选用 `--prompt`，此时不接受 `--json` 和 `--password-env`。两条命令均不读取项目配置或写入发布目标。
 
 ## 网络参数与诊断
 

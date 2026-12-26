@@ -39,3 +39,13 @@ P5 在工作锁内先检查未完成事务，按完整 URL 读取并复验历史
 - `signing.private_key_file` 或 `private_key_env` 二选一，后者提供环境变量名，变量值是路径。仅支持未加密 PKCS#8 PEM/DER，兼容[已有运维脚本](../deployment.md)。由受保护环境管理文件权限。禁止通过参数、配置或环境变量直接传私钥内容。生产私钥不进仓库。
 - `trusted_public_keys` 显式列出一个或多个外部可信公钥，兼容客户端 SPKI 编码。`build` 必须签名并用可信公钥复验，不匹配失败。`verify`、`publish` 无需私钥，不信任随包自报的公钥。轮换先让客户端兼信新旧钥，旧快照仍需复验。无独立未签名构建或重签命令。
 - 签名输入为 ASCII `YanyugeServer/v1`、LF、完整订阅目录原始 ASCII、LF、清单原始字节，直接签名，无预哈希。保留尾斜杠和显式端口。签名是原始 64 字节。遵守[目录语法](../security.md)，正式环境仅 HTTPS。显式 `development = true` 才允许协议规定的 `http://127.0.0.1:端口/路径/`。开发仍须验签，无跳过 TLS 校验选项。
+
+## 签名密钥交接
+
+`key export`、`key import` 仅供受权签名人本地交接，见[命令示例](../../../../tools/pack-publisher/README.md#交接已有签名密钥)或 `docs commands/key`。均不读取发布配置，不联网，不自动更改信任或分发密钥。发布、验签和上传无需交出私钥。
+
+- 两种固定名称分别为 `public.der`、`private.der` 和 `public-key.pem`、`private-key.pem`。原始字节保留，单文件上限 16 KiB，归档上限 64 KiB。导出和导入均以独立测试消息检查 Ed25519 配对。
+- ZIP 注释为 `Yanyuge-Pack-Keys/v1`，公钥在前、私钥在后。两个条目都要求 AES-256 加密。逐项校验中央目录、本地头、内容大小和完整性，不解压任意路径。扫描器在摘要缓存前识别该归档标记，重命名仍会触发脱敏阻塞。篡改或重新打包后的内容不保证能被识别。
+- `--prompt` 显式启用隐藏输入，导出时确认两次，不可配合 `--json` 或 `--password-env`。非交互从 `PACK_KEY_ARCHIVE_PASSWORD` 或 `--password-env <变量名>` 取值。导入和导出口令至少 4 个字符，不能全为空白。避免在聊天、参数或配置中传递秘密。归档、口令分开交接。
+- 建议导入时始终用 `--fingerprint` 传入独立核实的 SPKI SHA-256 十六进制指纹。指纹不符时在写入前失败。导入和 `keygen` 写入明文私钥，POSIX 文件权限为 `0600`，Windows 设置仅文件所有者可访问的 ACL。请预先保护目录。已有密钥或归档均不覆盖。
+- 成功的 `data` 仅含 `fingerprint`、`publicKeyFile` 和 `privateKeyFile`。参数或口令输入错误退出 2，归档、文件、密钥或指纹校验失败退出 6。修改传输口令不撤销已复制的私钥。

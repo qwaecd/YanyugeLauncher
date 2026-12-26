@@ -27,7 +27,8 @@
 [脚本](../../../yanyuge/tools/New-PackSigningKey.ps1) 在用户本地应用数据目录下新建
 `Yanyuge-Signing/pack-ed25519-01`，已存在时停止。中断后先检查已有文件，不覆盖密钥。
 未加密的 PKCS#8 DER 私钥 `private.der` 仅由发行人保管，供发布工具签名。
-只交接 `public.der` 及其小写 SHA-256 指纹。后续发布复用该密钥，与启动器 RSA 密钥分开。
+日常发布只交接 `public.der` 及其小写 SHA-256 指纹。后续发布复用该密钥，与启动器 RSA 密钥分开。
+仅在已获授权的签名环境之间迁移密钥时，参照[签名密钥交接](publisher/manifest-signing.md#签名密钥交接)。不得将密钥包放入公开存储或整合包。
 
 ## 准备并发布一版
 

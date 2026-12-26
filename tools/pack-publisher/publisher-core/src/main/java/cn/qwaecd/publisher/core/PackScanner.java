@@ -200,7 +200,7 @@ public final class PackScanner {
             return;
         }
         if (lower.matches(".*(\\.(pem|key|der|p12|pfx|jks|keystore)|/id_(rsa|ed25519)|private[-_]?key.*)")
-                || lower.equals("id_rsa") || lower.equals("id_ed25519")) {
+                || lower.equals("id_rsa") || lower.equals("id_ed25519") || KeyArchive.marked(file, attrs.size())) {
             skip(file, "SENSITIVE", true);
             return;
         }

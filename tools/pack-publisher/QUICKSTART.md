@@ -21,6 +21,17 @@
 
 私钥和凭据不要写进配置、聊天或分发包。工作目录应与游戏实例分开，同一目标一次只由一人发布。
 
+### 接收已有签名密钥（仅授权签名人）
+
+如果只上传已经签好的产物，跳过此步。若需要在新机器上签名，请原保管人用 `key export` 生成加密 ZIP，通过不同渠道接收文件和口令，另行核对公钥指纹。双方可运行 `java -jar .\pack-publisher.jar docs commands/key` 查看完整步骤。
+
+```powershell
+$fingerprint = Read-Host '输入已独立核实的公钥 SHA-256 指纹'
+java -jar .\pack-publisher.jar key import --input D:\Transfer\pack-keys.zip --output D:\Signing\received --fingerprint $fingerprint --prompt
+```
+
+成功后按返回的 `privateKeyFile` 设置 `PACK_PRIVATE_KEY_PATH`，例如 `$env:PACK_PRIVATE_KEY_PATH = 'D:\Signing\received\private.der'`。恢复出来的私钥是明文，务必限制目录访问。请沿用已核实的可信公钥。归档和私钥都不能放进工作目录、客户端或公开存储。
+
 ### 日常发布
 
 先更新展示版本和待分发文件。把下面的 `dev` 换成配置中实际的目标名，例如 `[targets.dev]` 对应 `dev`。逐条执行，任一步失败就停下。

@@ -7,3 +7,4 @@ sources.strategy 可选 all 或 first。sources.verification 默认 metadata，p
 sources.force_local 按 Glob 强制自托管。来源失败时核对 fallbackCount、fallbackBytes 和自托管授权。
 --details 展开逐文件结果。--strict 将警告升级为失败。退出 4 时检查 errors 和报告，退出 12 时等待锁释放。
 工作目录下记录缓存、最近 30 次扫描和构建各自的报告及 14 天摘要日志。
+密钥文件和本工具导出的加密密钥包触发 SENSITIVE 阻塞。请将它们放在输入目录之外。

@@ -4,6 +4,7 @@ import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Unmodifiable;
 
+import cn.qwaecd.publisher.core.KeyArchive;
 import cn.qwaecd.publisher.core.RemoteFailure;
 import cn.qwaecd.publisher.core.RemoteOptions;
 import com.google.gson.Gson;
@@ -33,7 +34,7 @@ import java.util.StringJoiner;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/// 非交互命令入口。每次执行独立创建解析器与输出上下文。
+/// 默认非交互命令入口。只有密钥交接显式指定 --prompt 时读取控制台。
 @NotNullByDefault
 public final class Publisher {
     /// 业务结果保留失败时的空 data。
@@ -57,7 +58,8 @@ public final class Publisher {
     private static final @Unmodifiable List<String> TOPICS = List.of(
             "index", "quick-start", "config", "filters", "mods", "sources", "signing", "storage/local", "storage/cos",
             "publishing", "recovery", "commands/publish", "commands/status", "commands/inspect",
-            "agent-guide", "commands/init", "commands/config", "commands/scan", "commands/build", "commands/keygen", "commands/verify", "commands/diff", "config-schema", "json");
+            "agent-guide", "commands/init", "commands/config", "commands/scan", "commands/build", "commands/keygen",
+            "commands/key", "commands/verify", "commands/diff", "config-schema", "json");
 
     /// 计时起点。
     private final long start = System.nanoTime();
@@ -147,6 +149,26 @@ public final class Publisher {
         keygen.addOption(OptionSpec.builder("--output").type(String.class).required(true)
                 .paramLabel("<目录>").description("密钥输出目录").build());
         root.addSubcommand("keygen", keygen);
+        CommandSpec keyCommand = spec("key", "在本地交接签名密钥对，仅限授权签名人");
+        for (String action : List.of("export", "import")) {
+            boolean exporting = action.equals("export");
+            var leaf = spec(action, exporting ? "将一对密钥导出到新的 AES-256 ZIP" : "校验加密 ZIP 并恢复密钥，不覆盖已有文件");
+            leaf.addOption(OptionSpec.builder("--input").type(String.class).required(true)
+                    .paramLabel(exporting ? "<密钥目录>" : "<密钥包.zip>")
+                    .description(exporting ? "含一对 DER 或 PEM 的目录" : "由 key export 生成的 ZIP").build());
+            leaf.addOption(OptionSpec.builder("--output").type(String.class).required(true)
+                    .paramLabel(exporting ? "<密钥包.zip>" : "<密钥目录>")
+                    .description(exporting ? "新建加密归档" : "恢复到受保护目录，私钥落盘后为明文").build());
+            leaf.addOption(OptionSpec.builder("--prompt").description("在终端隐藏输入至少 "
+                    + KeyArchive.MIN_PASSWORD_LENGTH + " 个字符的口令，不能与 --json 共用").build());
+            leaf.addOption(OptionSpec.builder("--password-env").type(String.class).paramLabel("<变量名>")
+                    .description("口令环境变量名，默认 PACK_KEY_ARCHIVE_PASSWORD，与 --prompt 互斥").build());
+            if (!exporting)
+                leaf.addOption(OptionSpec.builder("--fingerprint").type(String.class).paramLabel("<SHA-256>")
+                        .description("写入前核对独立渠道收到的公钥指纹（64 位十六进制）").build());
+            keyCommand.addSubcommand(action, leaf);
+        }
+        root.addSubcommand("key", keyCommand);
         CommandSpec build = spec("build", "生成签名快照并从磁盘复验，不发布");
         OPTIONS.forEach((option, key) -> build.addOption(OptionSpec.builder(option).type(String.class)
                 .paramLabel("<值>").description("临时覆盖 " + key).build()));
@@ -248,6 +270,10 @@ public final class Publisher {
             }
             if (cli.getParseResult().hasMatchedOption("--version"))
                 return invalid();
+            if (command.equals("key"))
+                return invalid();
+            if (command.equals("key export") || command.equals("key import"))
+                return transferKey(flags);
             if (command.equals("keygen")) {
                 try {
                     return success(cn.qwaecd.publisher.core.PackKeys.generate(
@@ -487,6 +513,63 @@ public final class Publisher {
         for (String key : all ? TOPICS : List.of(topic))
             text.add(key.equals("config-schema") ? PRETTY.toJson(schema()) : resource("docs/" + key + ".md"));
         return success(text.toString().stripTrailing());
+    }
+
+    /// 密钥交接不加载项目配置，不接收命令行明文口令，不向诊断转发底层异常。
+    private int transferKey(Map<String, String> flags) {
+        boolean exporting = command.equals("key export");
+        boolean prompt = flags.containsKey("--prompt");
+        String variable = flags.getOrDefault("--password-env", "PACK_KEY_ARCHIVE_PASSWORD");
+        @Nullable String expected = flags.get("--fingerprint");
+        if (prompt && (json || flags.containsKey("--password-env")) || !variable.matches("[a-zA-Z_][a-zA-Z_0-9]*")
+                || expected != null && !expected.matches("[0-9a-fA-F]{64}"))
+            return invalid();
+        Path input = Path.of(flags.get("--input")).toAbsolutePath().normalize();
+        Path output = Path.of(flags.get("--output")).toAbsolutePath().normalize();
+        char @Nullable [] password = null;
+        char @Nullable [] confirmation = null;
+        try {
+            if (prompt) {
+                @Nullable var console = System.console();
+                if (console == null)
+                    return finish(2, "KEY_CONSOLE_REQUIRED", null, List.of("当前没有可用终端，请使用 --password-env 指定环境变量名"));
+                // 提示沿用 CLI 的 UTF-8 诊断流，控制台只负责关闭回显并读取口令。
+                err.print("密钥包口令（至少 " + KeyArchive.MIN_PASSWORD_LENGTH + " 个字符）：");
+                err.flush();
+                password = console.readPassword();
+                if (exporting && password != null) {
+                    err.print("再次输入口令：");
+                    err.flush();
+                    confirmation = console.readPassword();
+                    if (!Arrays.equals(password, confirmation))
+                        return finish(2, "KEY_PASSWORD_MISMATCH", null, List.of("两次口令不一致"));
+                }
+            } else {
+                @Nullable String value = System.getenv(variable);
+                if (value != null)
+                    password = value.toCharArray();
+            }
+            if (password == null)
+                return finish(2, "KEY_PASSWORD_REQUIRED", null, List.of("请使用 --prompt 或设置密钥包口令环境变量"));
+            return success(exporting ? KeyArchive.exportPair(input, output, password)
+                    : KeyArchive.importPair(input, output, password, expected));
+        } catch (KeyArchive.FingerprintMismatch e) {
+            return finish(6, "KEY_FINGERPRINT_MISMATCH", null, List.of("公钥与预期指纹不一致，已停止导入"));
+        } catch (FileAlreadyExistsException e) {
+            return finish(6, "KEY_EXISTS", null, List.of("目标已存在，拒绝覆盖密钥或归档"));
+        } catch (IllegalArgumentException e) {
+            return finish(2, "KEY_PASSWORD_INVALID", null,
+                    List.of("口令至少需要 " + KeyArchive.MIN_PASSWORD_LENGTH + " 个字符，不能全为空白"));
+        } catch (IOException | java.security.GeneralSecurityException | SecurityException | java.io.IOError e) {
+            return exporting
+                    ? finish(6, "KEY_EXPORT_FAILED", null, List.of("请检查目录中是否只有一套配对的 DER 或 PEM 密钥及目标写权限"))
+                    : finish(6, "KEY_IMPORT_FAILED", null, List.of("请检查口令、密钥包格式与完整性及目标目录权限"));
+        } finally {
+            if (password != null)
+                Arrays.fill(password, '\0');
+            if (confirmation != null)
+                Arrays.fill(confirmation, '\0');
+        }
     }
 
     /// 不回显未识别的参数及值。

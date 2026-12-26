@@ -55,6 +55,20 @@ class PackScannerTest {
                 List.of("mods/local/**"), Set.of(root.resolve("config/output"))), ignored -> {});
     }
 
+    /// 密钥归档即使改成普通资源的名字也不得进入构建或报告。
+    @Test
+    void blocksRenamedKeyArchive() throws Exception {
+        Path keys = root.resolve("keys");
+        PackKeys.generate(keys);
+        KeyArchive.exportPair(keys, root.resolve("config/renamed.dat"), java.util.UUID.randomUUID().toString().toCharArray());
+        file("config/ordinary.txt", "regular content");
+        var result = scan("config");
+        assertTrue(result.errors().contains("SENSITIVE <protected>"));
+        assertFalse(result.toString().contains("renamed"));
+        assertEquals(List.of("config/ordinary.txt"), result.files().stream()
+                .filter(f -> f.status().equals("candidate")).map(ScanResult.Entry::path).toList());
+    }
+
     /// 五种格式只提取顶层真实 ID，忽略依赖声明和嵌套内容。
     @Test
     void loaders() throws IOException {

@@ -6,7 +6,7 @@
 
 `tools/pack-publisher/` 是同仓库的通用 Minecraft 整合包发布工具，首期只写 Yanyuge Server Pack v1。工程名 `pack-publisher`，Gradle group 为 `cn.qwaecd`，根包 `cn.qwaecd.publisher`，逻辑命令名 `publisher`。服务器名称、包 ID、域名和凭据由项目提供。
 
-选择实用版 MVP。支持从扫描到版本历史、来源缓存、完整构建、签名、校验、增量上传和恢复。Q69–Q71 最终将 HTTP 上传移出范围。只提供非交互 CLI，不提供菜单、GUI 或一键构建并发布命令。暂不实现远端历史管理、一键回退、自动清理旧对象或动态插件。
+选择实用版 MVP。支持从扫描到版本历史、来源缓存、完整构建、签名、校验、增量上传和恢复。Q69–Q71 最终将 HTTP 上传移出范围。CLI 默认非交互，只有密钥交接显式传入 `--prompt` 时读取终端口令。不提供菜单、GUI 或一键构建并发布命令。暂不实现远端历史管理、一键回退、自动清理旧对象或动态插件。
 
 独立 Gradle Kotlin DSL 工程自带 Wrapper、settings 和版本管理，不注册到 HMCL 根工程。Java 17 编译及运行基线，遵守 [AGENTS.md](../../../../AGENTS.md)。正式代码和工具自身测试均不依赖 HMCL、HMCLCore、JavaFX 或启动器实例。玩家端通过文件协议消费产物。只发行包含运行依赖和中文文档的单个可执行 Fat JAR，不提供 ZIP、TAR、EXE、捆绑 JRE 或启动器内置副本。
 
@@ -18,6 +18,8 @@
 | `publisher-cli` | 依赖以上三个模块。Picocli 入口、项目配置解析、依赖组装、输出、退出码与内置文档 |
 
 使用 Tomlj 解析 TOML，Gson 处理 JSON，JDK HttpClient 访问 HTTP 服务，NIO 与 ZipFile 读取文件，MessageDigest 计算摘要，JDK Ed25519 签名。COS 使用腾讯云官方 Java SDK。测试用 JUnit 5，注解用 JetBrains Annotations。由独立构建管理兼容版本。
+
+`publisher-core` 使用 Zip4j 读写本地加密密钥包。CLI 负责获取并在调用后清理口令字符数组。归档不参与清单协议，启动器不依赖 Zip4j 的这项实现。
 
 ## 核心服务（Q11–Q12）
 

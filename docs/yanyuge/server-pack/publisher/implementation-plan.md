@@ -2,6 +2,12 @@
 
 [发布工具索引](../publisher-cli.md) · [验收矩阵](testing.md) · [仓库开发验证](../../development.md)
 
+## 签名密钥交接验收记录
+
+Windows 下使用隔离临时目录和动态生成的测试密钥验证 `key export`、`key import`。覆盖 DER 与 PEM 文件内容保留、错误口令及指纹、拒绝覆盖和异常归档、改名后的扫描阻塞、Windows 私钥 ACL。独立 JAR 从环境变量读取口令，3 个字符时导入和导出均退出 2，4 个字符时可完成交接。随后使用恢复的私钥构建，并以原公钥验签。未使用现网私钥，未向外分发密钥包。
+
+独立 CLI 离线构建通过 81 项测试。指定本次发行 JAR 后，启动器的 PublisherInteropTest、PackSubscriptionTest、PackManifestParserTest 和 PackDownloadsTest 合计 106 项通过，无跳过。根工程 checkstyle、checkTranslations 通过。另在 Windows 终端验证 `--prompt` 中文提示、隐藏输入及两次口令不一致时退出 2。未实测其他系统的文件权限。
+
 ## CLI P0 验收记录
 
 基线为 `feature/cli` 的 `d9d7c0536` 加工作区设计文档。Q1–Q123 已确认。[独立工程](../../../../tools/pack-publisher/README.md)使用标准 Gradle Wrapper，发行包版本和 SHA-256 与仓库根 Wrapper 一致，独立维护。未改动 HMCL 构建、玩家端或上游文件，无新增上游同步接入点。

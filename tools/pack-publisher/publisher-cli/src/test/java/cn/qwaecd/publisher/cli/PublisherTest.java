@@ -595,6 +595,74 @@ class PublisherTest {
         assertFalse(Files.exists(dir.resolve(".publisher")));
     }
 
+    /// 验证发行 JAR 的口令长度边界，使用导入的私钥签名并由原公钥验签。
+    @Test
+    void keyTransfer() throws Exception {
+        Path source = dir.resolve("sender");
+        String fingerprint = invoke(0, "keygen", "--output", source.toString()).getAsJsonObject("data").get("fingerprint").getAsString();
+        // 前缀避免短随机口令偶然命中输出中的十六进制公钥指纹。
+        String password = "#" + java.util.UUID.randomUUID().toString().substring(0, 3);
+        String tooShort = password.substring(0, 3);
+        var rejected = transfer(2, tooShort, "export", "--input", "sender", "--output", "bundle.zip", "--password-env", "TEST_ARCHIVE_PASSWORD");
+        assertEquals("KEY_PASSWORD_INVALID", rejected.getAsJsonArray("errors").get(0).getAsJsonObject().get("code").getAsString());
+        assertFalse(Files.exists(dir.resolve("bundle.zip")));
+        var sent = transfer(0, password, "export", "--input", "sender", "--output", "bundle.zip", "--password-env", "TEST_ARCHIVE_PASSWORD");
+        assertEquals(fingerprint, sent.getAsJsonObject("data").get("fingerprint").getAsString());
+        transfer(2, tooShort, "import", "--input", "bundle.zip", "--output", "keys");
+        var wrong = transfer(6, password, "import", "--input", "bundle.zip", "--output", "keys", "--fingerprint", "0".repeat(64));
+        assertEquals("KEY_FINGERPRINT_MISMATCH", wrong.getAsJsonArray("errors").get(0).getAsJsonObject().get("code").getAsString());
+        transfer(6, java.util.UUID.randomUUID().toString(), "import", "--input", "bundle.zip", "--output", "keys");
+        assertFalse(Files.exists(dir.resolve("keys")));
+        var received = transfer(0, password, "import", "--input", "bundle.zip", "--output", "keys", "--fingerprint", fingerprint);
+        assertEquals(sent.get("data"), received.get("data"));
+        for (String name : List.of("public-key.pem", "private-key.pem"))
+            assertEquals(-1, Files.mismatch(source.resolve(name), dir.resolve("keys").resolve(name)));
+        assertFalse(Files.exists(dir.resolve(".publisher")));
+        Path config = template();
+        client(dir);
+        Files.writeString(config, Files.readString(config).replace("private_key_env = \"PACK_PRIVATE_KEY_PATH\"",
+                "private_key_file = \"keys/private-key.pem\""));
+        invoke(0, "build", "--config", config.toString(), "--no-external");
+        invoke(0, "inspect", dir.resolve("dist/staging").toString(), "--public-key", source.resolve("public-key.pem").toString(),
+                "--public-url", "https://packs.example.com/main/");
+    }
+
+    /// 独立进程只从临时环境读取随机口令，成功和失败的调试输出都不得包含秘密。
+    private JsonObject transfer(int exit, String password, String @Unmodifiable ... args) throws Exception {
+        var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-jar", System.getProperty("publisher.jar"), "key", "--debug", "--json"));
+        command.addAll(List.of(args));
+        var builder = new ProcessBuilder(command).directory(dir.toFile());
+        builder.environment().put(args[0].equals("export") ? "TEST_ARCHIVE_PASSWORD" : "PACK_KEY_ARCHIVE_PASSWORD", password);
+        Process child = builder.start();
+        try {
+            assertTrue(child.waitFor(15, TimeUnit.SECONDS));
+            String out = new String(child.getInputStream().readAllBytes(), UTF_8);
+            String err = new String(child.getErrorStream().readAllBytes(), UTF_8);
+            assertFalse((out + err).contains(password));
+            assertFalse((out + err).contains("PRIVATE KEY"));
+            assertFalse((out + err).contains(Files.readAllLines(dir.resolve("sender/private-key.pem")).get(1)));
+            assertEquals(exit, child.exitValue(), err);
+            var result = JsonParser.parseString(out).getAsJsonObject();
+            assertEquals("key " + args[0], result.get("command").getAsString());
+            assertEquals(exit != 0, result.get("data").isJsonNull());
+            return result;
+        } finally {
+            child.destroyForcibly();
+        }
+    }
+
+    /// 非交互时不等待终端输入，也不接收裸口令。
+    @Test
+    void keyArguments() {
+        invoke(2, "key");
+        invoke(2, "key", "export", "--input", "keys", "--output", "x.zip", "--password", "PRIVATE_SENTINEL");
+        invoke(2, "key", "export", "--input", "keys", "--output", "x.zip", "--prompt");
+        invoke(2, "key", "import", "--input", "x.zip", "--output", "keys", "--fingerprint", "invalid");
+        invoke(2, "key", "import", "--input", "x.zip", "--output", "keys", "--password-env", "MISSING_" + System.nanoTime());
+        assertTrue(invoke(0, "docs", "commands/key").toString().contains("--fingerprint"));
+    }
+
     /// 仅复制发行 JAR，实际启动 Java 17，保留打开的 stdin 检查非交互行为。
     @Test
     void standalone() throws Exception {
