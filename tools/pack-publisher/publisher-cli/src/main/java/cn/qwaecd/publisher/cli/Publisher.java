@@ -16,9 +16,11 @@ import picocli.CommandLine.Model.OptionSpec;
 import picocli.CommandLine.Model.PositionalParamSpec;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.PrintWriter;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.nio.charset.Charset;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -85,10 +87,22 @@ public final class Publisher {
         this.err = err;
     }
 
-    /// 使用 UTF-8 并将退出码交给调用进程。
+    /// 从当前控制台获取字符集，不修改终端代码页或 JVM 默认编码。
     public static void main(String @Unmodifiable [] args) {
-        var cli = new Publisher(new PrintWriter(System.out, true, UTF_8), new PrintWriter(System.err, true, UTF_8));
-        System.exit(cli.run(args));
+        @Nullable var console = System.console();
+        System.exit(execute(System.out, System.err, console == null ? null : console.charset(), args));
+    }
+
+    /// 人工阅读的文本跟随控制台，重定向和 JSON 会话保持 UTF-8。
+    static int execute(OutputStream out, OutputStream err, @Nullable Charset consoleCharset, String @Unmodifiable ... args) {
+        Charset charset = consoleCharset == null || requestsJson(args) ? UTF_8 : consoleCharset;
+        var cli = new Publisher(new PrintWriter(out, true, charset), new PrintWriter(err, true, charset));
+        return cli.run(args);
+    }
+
+    /// 在解析参数前识别任意层级的 --json，保证参数错误也使用相同的输出格式和编码。
+    private static boolean requestsJson(String @Unmodifiable [] args) {
+        return Arrays.asList(args).contains("--json");
     }
 
     /// 公共选项允许放在命令路径任意层级。
@@ -225,7 +239,7 @@ public final class Publisher {
 
     /// 收集跨层级选项，拒绝重复声明和未指定值。
     int run(String @Unmodifiable ... args) {
-        json = Arrays.asList(args).contains("--json");
+        json = requestsJson(args);
         try {
             CommandLine cli = parser();
             var parsed = cli.parseArgs(args);
@@ -530,7 +544,7 @@ public final class Publisher {
                 @Nullable var console = System.console();
                 if (console == null)
                     return finish(2, "KEY_CONSOLE_REQUIRED", null, List.of("当前没有可用终端，请使用 --password-env 指定环境变量名"));
-                // 提示沿用 CLI 的 UTF-8 诊断流，控制台只负责关闭回显并读取口令。
+                // 提示写入诊断流，控制台只负责关闭回显并读取口令。
                 err.print("密钥包口令（至少 " + KeyArchive.MIN_PASSWORD_LENGTH + " 个字符）：");
                 err.flush();
                 password = console.readPassword();

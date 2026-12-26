@@ -8,6 +8,8 @@
 
 在工作目录打开 PowerShell，运行 `java -jar .\pack-publisher.jar --version`。能看到版本号就可以继续。
 
+直接运行 `java -jar .\pack-publisher.jar` 查看中文帮助，运行 `java -jar .\pack-publisher.jar docs index` 查看文档索引。GBK 和 UTF-8 终端通常无需设置。若窗口的输入和输出编码不同，Java 17 或 21 可能误用输入编码。此时可在当前窗口执行 `[Console]::InputEncoding = [Console]::OutputEncoding` 后重试。
+
 **接手已有整合包时**，沿用团队的 `publisher.toml` 和对应的 `.publisher` 工作目录。后者保存发布历史和恢复记录。更新工具只需替换 JAR。已有线上版本却缺少历史时，先找发布负责人核对序号。
 
 **新建项目时**，运行 `java -jar .\pack-publisher.jar init` 生成配置模板。模板默认写入本地目录。使用腾讯云 COS 时，运行 `java -jar .\pack-publisher.jar docs storage/cos`，按当前版本的示例添加存储连接和目标。

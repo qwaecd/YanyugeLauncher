@@ -4,6 +4,12 @@
 
 ## 未发布
 
+## v0.1.1（2026-12-26）
+
+上游基准为 HMCL `a2c98af57d21f90dd189b17fd5373f1908b5433b`。整合包发布 CLI 独立构建，版本为 `0.1.0`。
+
+- 修复整合包发布 CLI 在中文 PowerShell 中直接查看帮助和 `docs` 时的乱码。Agent 通过管道读取和 `--json` 输出仍使用 UTF-8。
+
 - 整合包发布 CLI 支持在主配置或独立存储配置中[直接填写 COS 凭据](tools/pack-publisher/README.md#cos-凭据)，保留环境变量方式。同一连接不能混用两种来源，配置展示和日志均隐藏凭据。
 
 - 整合包发布 CLI 支持在授权签名人之间[导出和导入加密密钥包](tools/pack-publisher/README.md#交接已有签名密钥)，导入前可核对公钥指纹。启动器和整合包信任配置保持不变。
@@ -23,6 +29,10 @@
 - [整合包发布 CLI P1](tools/pack-publisher/README.md) 支持单 JAR 创建和只读校验配置、展示脱敏结果、查询离线字段规范及输出 JSON。尚不支持扫描或发布。
 
 - 整理[整合包发布 CLI 设计与验收计划](docs/yanyuge/server-pack/publisher-cli.md)，明确独立构建、平台来源、自托管及本地目录和 COS 发布边界。完成 [CLI P0](tools/pack-publisher/README.md) 的 Java 17 独立构建、Wrapper 和四模块依赖配置，尚无可执行发布命令。
+
+## v0.1.0（2026-12-24）
+
+上游基准为 HMCL `a2c98af57d21f90dd189b17fd5373f1908b5433b`。
 
 - 2026-12-24 将完整 GPL 许可、HMCL 附加条款和下游修改说明随启动器打包，保留依赖自带的许可文件。
 

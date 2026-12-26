@@ -2,6 +2,12 @@
 
 [发布工具索引](../publisher-cli.md) · [验收矩阵](testing.md) · [仓库开发验证](../../development.md)
 
+## PowerShell 中文输出验收记录
+
+在代码页 936 的 PowerShell 中用旧 JAR 复现无参数帮助、`docs index` 和参数错误乱码。修复后，Windows PowerShell 5.1（JDK 17）和 PowerShell 7（JDK 17、21、25）在代码页 936、65001 下直接显示文档和诊断均正常。PowerShell 7 重定向的文档和 JSON 按 UTF-8 回读通过。JDK 17、21 在输入和输出代码页不同时可能采用输入编码，已验证[对齐两者](../../../../tools/pack-publisher/QUICKSTART.md#首次准备)后显示正常。
+
+独立 CLI 离线构建通过 102 项测试，含 GBK、UTF-8 字节回读及参数错误时的 JSON 编码。使用本次 JAR 的启动器互操作、订阅、清单和下载测试共 106 项通过，无跳过。根工程 checkstyle、checkTranslations 通过。未实测其他操作系统。
+
 ## COS 凭据来源验收记录
 
 Windows 下独立 CLI 离线构建通过 99 项测试。使用合成值检查主配置和共享配置、两种凭据来源互斥、SDK 长期和临时凭据类型、配置展示及错误脱敏。两个发行 JAR 预演用例分别采用直接填写和环境变量，限制子进程域名解析并由本机代理拒绝连接，检查错误输出。另验证扫描和构建不把凭据写入日志、报告或签名清单，拒绝将配置文件用作更新说明。

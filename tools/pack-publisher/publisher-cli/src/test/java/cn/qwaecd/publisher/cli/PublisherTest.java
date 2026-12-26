@@ -12,11 +12,13 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.net.InetSocketAddress;
 import java.nio.channels.FileChannel;
+import java.nio.charset.Charset;
 import java.nio.file.StandardOpenOption;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -831,12 +833,44 @@ class PublisherTest {
         assertTrue(invoke(0, "docs", "commands/key").toString().contains("--fingerprint"));
     }
 
+    /// 按终端字符集回读实际字节，覆盖无参数帮助、内置文档和独立的错误流。
+    @ParameterizedTest
+    @ValueSource(strings = {"GBK", "UTF-8"})
+    void consoleText(String encoding) {
+        Charset charset = Charset.forName(encoding);
+        var out = new ByteArrayOutputStream();
+        var err = new ByteArrayOutputStream();
+        assertEquals(0, Publisher.execute(out, err, charset));
+        assertTrue(out.toString(charset).contains("整合包发布工具"));
+        out.reset();
+        assertEquals(0, Publisher.execute(out, err, charset, "docs", "agent-guide"));
+        assertTrue(out.toString(charset).contains("操作指南"));
+        assertEquals(0, err.size());
+        out.reset();
+        assertEquals(2, Publisher.execute(out, err, charset, "docs", "unknown"));
+        assertEquals(0, out.size());
+        assertTrue(err.toString(charset).contains("参数缺失"));
+    }
+
+    /// 即使在 GBK 终端，解析失败的 JSON 和诊断也能按 UTF-8 读取。
+    @Test
+    void jsonEncoding() {
+        var out = new ByteArrayOutputStream();
+        var err = new ByteArrayOutputStream();
+        assertEquals(2, Publisher.execute(out, err, Charset.forName("GBK"), "docs", "--unknown", "--json"));
+        var result = JsonParser.parseString(out.toString(UTF_8)).getAsJsonObject();
+        assertTrue(result.getAsJsonArray("errors").get(0).getAsJsonObject().get("message").getAsString().contains("参数缺失"));
+        assertTrue(err.toString(UTF_8).contains("参数缺失"));
+    }
+
     /// 仅复制发行 JAR，实际启动 Java 17，保留打开的 stdin 检查非交互行为。
     @Test
     void standalone() throws Exception {
         Path cwd = Files.createDirectory(dir.resolve("独立工程"));
         Files.copy(Path.of(System.getProperty("publisher.jar")), cwd.resolve("publisher.jar"));
-        assertTrue(launch(cwd).contains("docs agent-guide"));
+        String help = launch(cwd);
+        assertTrue(help.contains("整合包发布工具"));
+        assertTrue(help.contains("docs agent-guide"));
         assertTrue(launch(cwd, "--version").contains(System.getProperty("publisher.version")));
         assertTrue(launch(cwd, "docs", "agent-guide").contains("操作指南"));
         assertTrue(launch(cwd, "--help").contains("publish"));

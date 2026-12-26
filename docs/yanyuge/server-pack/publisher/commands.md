@@ -56,7 +56,9 @@ java -jar $jar verify --target dev --remote --proxy http://127.0.0.1:10809 --con
 
 ## 输出与错误（Q89–Q94）
 
-简体中文提示、帮助与说明，UTF-8 输入输出，英文命令、参数、配置键、错误码及 JSON 字段。MVP 不引入多语言框架。正常结果和帮助写 stdout，进度、警告、诊断及调试日志写 stderr。`--quiet` 隐藏普通进度，`--verbose` 展示文件过程，`--debug` 仅增加脱敏诊断，`--no-color` 关闭颜色。重定向时自动禁用颜色与动态进度。
+简体中文提示、帮助与说明，英文命令、参数、配置键、错误码及 JSON 字段。MVP 不引入多语言框架。正常结果和帮助写 stdout，进度、警告、诊断及调试日志写 stderr。`--quiet` 隐藏普通进度，`--verbose` 展示文件过程，`--debug` 仅增加脱敏诊断，`--no-color` 关闭颜色。重定向时自动禁用颜色与动态进度。
+
+stdout 和 stderr 共用本次命令的编码。直接查看帮助、`docs` 和普通结果时使用 Java 检测到的控制台字符集。没有控制台（例如标准输出接到管道或文件）或指定 `--json` 时，两路均使用 UTF-8，参数解析失败也遵循此规则。配置文件、内置文档和报告仍使用 UTF-8。PowerShell 输入和输出编码不一致时见[团队上手指南](../../../../tools/pack-publisher/QUICKSTART.md#首次准备)。
 
 所有业务命令支持 `--json`，stdout 仅一个 JSON 文档。外层 `schemaVersion` 从 1 开始，与配置和清单独立演进。统一返回 `command`、`success`、`status`、`exitCode`、`durationMs`、命令专有 `data`（失败可为 null）、`warnings` 和 `errors`。错误包含稳定英文 `code`、中文 `message`、布尔 `retryable`，如 `REMOTE_REVISION_CONFLICT`。参数或配置解析失败也尽量使用相同结构。
 
