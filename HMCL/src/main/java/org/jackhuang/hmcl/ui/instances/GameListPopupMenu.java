@@ -16,6 +16,7 @@ import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
 import javafx.stage.WindowEvent;
 import org.jackhuang.hmcl.game.HMCLGameInstance;
 import org.jackhuang.hmcl.ui.FXUtils;
@@ -78,11 +79,23 @@ public final class GameListPopupMenu extends StackPane {
     public static JFXPopup showAndGetPopup(Node owner, JFXPopup.PopupVPosition vAlign, JFXPopup.PopupHPosition hAlign,
                                            double initOffsetX, double initOffsetY,
                                            List<HMCLGameInstance> instances) {
+        return showAndGetPopup(owner, vAlign, hAlign, initOffsetX, initOffsetY, instances, null);
+    }
+
+    /// Shows the instance list with an optional fixed footer inside the usual popup height limit.
+    public static JFXPopup showAndGetPopup(Node owner, JFXPopup.PopupVPosition vAlign, JFXPopup.PopupHPosition hAlign,
+                                           double initOffsetX, double initOffsetY,
+                                           List<HMCLGameInstance> instances, @Nullable Region footer) {
         GameListPopupMenu menu = new GameListPopupMenu();
         menu.getItems().setAll(instances.stream()
                 .map(GameItem::new)
                 .toList());
-        JFXPopup popup = new JFXPopup(menu);
+        Region content = menu;
+        if (footer != null) {
+            content = new VBox(menu, footer);
+            content.setMaxHeight(menu.getMaxHeight());
+        }
+        JFXPopup popup = new JFXPopup(content);
         owner.getProperties().put(KEY, popup);
         popup.addEventFilter(WindowEvent.WINDOW_HIDDEN, event -> owner.getProperties().remove(KEY, popup));
         popup.show(owner, vAlign, hAlign, initOffsetX, initOffsetY, true);

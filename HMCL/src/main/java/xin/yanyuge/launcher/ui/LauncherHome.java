@@ -7,6 +7,7 @@ import javafx.beans.value.ObservableBooleanValue;
 import javafx.beans.value.ObservableValue;
 import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
+import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Label;
@@ -14,13 +15,13 @@ import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import org.jackhuang.hmcl.game.HMCLGameInstance;
 import org.jackhuang.hmcl.game.HMCLGameRepositorySnapshot;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.SVG;
+import org.jackhuang.hmcl.ui.instances.GameListPopupMenu;
 import org.jackhuang.hmcl.ui.main.MainPage;
 import org.jackhuang.hmcl.util.javafx.BindingMapping;
 import org.jetbrains.annotations.NotNullByDefault;
@@ -35,7 +36,22 @@ import static xin.yanyuge.launcher.Distribution.text;
 /// Arranges HMCL's existing controls without taking ownership of their actions.
 /// The original HBox continues to receive wheel events over the whole launch area.
 @NotNullByDefault
-public record LauncherHome(HBox actions, JFXButton launch, JFXButton menu, JFXButton install) {
+public record LauncherHome(HBox actions, JFXButton launch, JFXButton menu) {
+    /// Keep manual installation below the instance list and dismiss the popup before starting it.
+    public static JFXButton installAction(Node owner, Runnable install) {
+        var action = new JFXButton(PackLaunch.title(), SVG.DOWNLOAD.createIcon(18));
+        action.getStyleClass().add("menu-container");
+        action.setAlignment(Pos.CENTER_LEFT);
+        action.setGraphicTextGap(10);
+        action.setMaxWidth(Double.MAX_VALUE);
+        action.setMinHeight(44);
+        action.setOnAction(event -> {
+            GameListPopupMenu.hideShowing(owner);
+            install.run();
+        });
+        return action;
+    }
+
     /// Observes both the complete repository (including hidden instances) and the current selection.
     public void installOn(MainPage page, ObservableValue<HMCLGameRepositorySnapshot> repository,
                           @Nullable Node announcement, StackPane update) {
@@ -98,22 +114,15 @@ public record LauncherHome(HBox actions, JFXButton launch, JFXButton menu, JFXBu
     /// Places the notice in normal layout so it never covers either launch action.
     private Runnable show(StackPane page, BindingMapping<?, Status> status, @Nullable Node announcement, StackPane update) {
         page.getStyleClass().add("yyg-home");
-        page.getChildren().removeAll(update, actions, install);
+        page.getChildren().removeAll(update, actions);
         if (announcement != null)
             page.getChildren().remove(announcement);
-
-        var spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-        install.setGraphic(SVG.DOWNLOAD.createIcon(18));
-        install.getStyleClass().add("yyg-install");
-        var header = new HBox(HomeArtwork.wordmark(), spacer, install);
-        header.getStyleClass().add("yyg-header");
 
         var panorama = new StackPane(new HomeArtwork.Landscape(), update);
         panorama.minHeightProperty().bind(Bindings.when(update.visibleProperty()).then(update.minHeightProperty()).otherwise(0));
         panorama.setPrefHeight(0);
         VBox.setVgrow(panorama, Priority.ALWAYS);
-        var body = new VBox(header);
+        var body = new VBox(HomeArtwork.wordmark());
         @Nullable Notice notice = announcement == null ? null : new Notice(announcement);
         if (notice != null)
             body.getChildren().add(notice);
@@ -142,7 +151,6 @@ public record LauncherHome(HBox actions, JFXButton launch, JFXButton menu, JFXBu
         return () -> {
             page.getStyleClass().remove("yyg-home");
             page.getChildren().remove(body);
-            header.getChildren().remove(install);
             panorama.getChildren().remove(update);
             body.getChildren().remove(actions);
             primary.release();
@@ -155,13 +163,11 @@ public record LauncherHome(HBox actions, JFXButton launch, JFXButton menu, JFXBu
             actions.getChildren().setAll(launch, menu);
             actions.getStyleClass().remove("yyg-actions");
             actions.getStyleClass().add("launch-pane");
-            install.setGraphic(null);
-            install.getStyleClass().remove("yyg-install");
             if (notice != null && announcement != null) {
                 notice.setContent(null);
                 page.getChildren().add(announcement);
             }
-            page.getChildren().addAll(update, actions, install);
+            page.getChildren().addAll(update, actions);
         };
     }
 

@@ -3,7 +3,7 @@
 服务器运维团队维护的 Minecraft 启动器，基于 [HMCL](https://github.com/HMCL-dev/HMCL) 开发。
 本项目独立维护，未获 HMCL 官方发行版身份。团队仓库为 [qwaecd/YanyugeLauncher](https://github.com/qwaecd/YanyugeLauncher)。
 
-当前开发基线为 `0.2.0`。GitHub Actions 只构建未签名测试包，团队在受控环境签名。
+当前开发基线为 `0.2.1`。GitHub Actions 只构建未签名测试包，团队在受控环境签名。
 正式版已接入团队稳定版更新清单，线上服务尚待部署验证。开发和 CI 构建不自动更新，请勿作为正式版分发。
 当前未配置微软登录应用，暂不支持新增微软账号登录。整合包首次安装需要公开的已签名清单和可下载文件。
 启动器沿用 HMCL 的数据目录规则，与已有安装可能共享数据。

@@ -4,7 +4,6 @@
     -fx-background-color: -yyg-paper;
 }
 
-.yyg-home .yyg-header,
 .yyg-home .yyg-actions,
 .yyg-home .yyg-instance {
     -fx-alignment: center-left;
@@ -27,37 +26,26 @@
     -fx-text-fill: -yyg-ink;
 }
 
-.yyg-home .yyg-install,
 .yyg-home .yyg-actions > .menu-button {
     -fx-background-color: transparent;
     -fx-border-color: -yyg-border;
     -fx-border-radius: 5;
     -fx-background-radius: 5;
-    -fx-padding: 0 14;
-    -fx-graphic-text-gap: 8;
-    -fx-font-size: 14px;
-    -fx-text-fill: -yyg-ink;
+    -fx-padding: 0;
+    -fx-min-width: 44;
     -fx-min-height: 44;
     -fx-cursor: hand;
 }
 
-.yyg-home .yyg-actions > .menu-button {
-    -fx-padding: 0;
-    -fx-min-width: 44;
-}
-
-.yyg-home .yyg-install .svg,
 .yyg-home .yyg-actions > .menu-button .svg {
     -fx-fill: -yyg-ink;
 }
 
-.yyg-home .yyg-install:hover,
 .yyg-home .yyg-actions > .menu-button:hover {
     -fx-background-color: -yyg-option-selected;
     -fx-border-color: -yyg-muted;
 }
 
-.yyg-home .yyg-install:focused,
 .yyg-home .yyg-actions > .menu-button:focused {
     -fx-border-color: -yyg-accent;
     -fx-border-width: 2;

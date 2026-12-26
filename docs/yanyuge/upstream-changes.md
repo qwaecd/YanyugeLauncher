@@ -16,7 +16,8 @@ a2c98af57d21f90dd189b17fd5373f1908b5433b
 | `ui/Controllers.java`、`ui/FXUtils.java`、`ui/main/MainPage.java` | 标题状态、自绘标题栏和窗口图标 | 复测验签、标题栏和任务栏图标 | 有等效品牌入口 |
 | `ui/Controllers.java` | 主场景样式初始化后挂载 LauncherStyle。HMCL 的场景样式表已有绑定，只在主场景根节点附加一份带作用域的配色 | 核对场景根节点和 Monet 色值绑定，验证浅色、深色、主题覆盖、本地壁纸与独立日志窗口 | 上游提供等效的主窗口外观扩展点 |
 | `ui/main/MainPage.java` | 首页按钮及公告只在页面内创建，传给 LauncherHome 进行可逆布局。未选择实例时提示随仓库状态更新 | 按[设计适配规范](ui-design.md)复测启动键、长实例名、右键和滚轮、手动安装、公告和更新提示。检查原始按钮样式类和布局约束 | 上游提供带原控件与仓库状态的首页插槽 |
-| `ui/main/MainPage.java` | 原空实例分支固定安装最新原版，无配置或扩展点可替换。委托 PackLaunch，并增加独立首装按钮与对应提示 | 复核仓库加载、选择菜单、普通启动及首装单次启动，核对 GameBuilder 布局、modpack.cfg 与隔离规则 | 上游允许注入空仓库动作和自定义安装按钮 |
+| `ui/main/MainPage.java` | 原空实例分支固定安装最新原版，无配置或扩展点可替换。空仓库首装和首页实例菜单中的手动安装均委托 PackLaunch | 复核仓库加载、选择菜单、普通启动及首装单次启动，核对 GameBuilder 布局、modpack.cfg 与隔离规则 | 上游允许注入空仓库动作和菜单操作 |
+| `ui/instances/GameListPopupMenu.java` | 弹窗显示前没有添加操作的入口。新增可选的固定底栏，仅首页传入安装操作 | 检查列表滚动、弹窗高度、菜单关闭及重复打开。侧栏与多人联机仍只展示实例列表 | 上游允许为实例选择菜单附加操作 |
 | `setting/LauncherSettings.java`、`ui/main/SettingsPage.java` | 通用设置页无外部插槽，工作区配置无下游字段注册接口。增加可保留未知值的 yanyugeDevelopmentPacks 属性和开发构建面板入口，业务在 PackSettings、PackSettingsPane 中 | 复核旧配置、只读工作区、自动保存和重启回填，确保 CI 与正式版忽略配置、隐藏入口，保留独立的启动器更新设置 | 上游提供工作区属性注册和通用设置页扩展点 |
 | `ui/instances/ModListPage.java` | 上游没有按实例过滤 Mod 操作的扩展点。在 FX 线程捕获只读订阅设置快照，交给扫描线程加载 PackModAccess，行标签、开关、导入、批量操作、更新检查和还原菜单共用权限。开关外层接收禁用时的悬停事件并提示原因 | 复核工作区公钥与实例绑定、行复用、开关提示与整行警告、异步刷新、禁用和备份后缀、全量及选中项更新、新增操作入口和其他 Provider 回归 | 上游提供统一的 Mod 权限和标签扩展点，覆盖单项和批量入口 |
 | `game/LauncherHelper.java` | Provider 补全受完整性开关控制，启动注入器无法跟踪进程。为独立恢复、首装免复查、启动前检查及进程锁交接增加 PackStartup 调用 | 复核账号与设置继承、脚本导出、任务取消、进程创建和启动器先退出，确认继续只启动一次 | 上游提供独立于完整性开关的启动前异步拦截及进程创建、失败回调 |

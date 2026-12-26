@@ -23,8 +23,8 @@
 .\gradlew.bat :HMCL:makeExecutables
 ```
 
-在 `HMCL/build/libs` 查找 JAR、EXE、SH 及校验文件。默认版本为 `0.2.0-dev.<短提交>`，
-CI 使用 `0.2.0-ci.<短提交>`。工作区改动不会改变提交号。两者都不签名，不自动升级。
+在 `HMCL/build/libs` 查找 JAR、EXE、SH 及校验文件。默认版本为 `0.2.1-dev.<短提交>`，
+CI 使用 `0.2.1-ci.<短提交>`。工作区改动不会改变提交号。两者都不签名，不自动升级。
 保留上游微软、离线、外置账号入口。微软登录需自有 `MICROSOFT_AUTH_ID`。
 该 ID 与 `CURSEFORGE_API_KEY` 会打包到客户端，使用前确认分发权限。
 

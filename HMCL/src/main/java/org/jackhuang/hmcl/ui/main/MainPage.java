@@ -260,7 +260,8 @@ public final class MainPage extends StackPane implements DecoratorPage {
                         JFXPopup.PopupHPosition.RIGHT,
                         0,
                         -menuButton.getHeight(),
-                        instances
+                        instances,
+                        LauncherHome.installAction(menuButton, () -> packLaunch.start(true, menuButton::fire))
                 );
 
                 Node graphic = menuButton.getGraphic();
@@ -297,12 +298,8 @@ public final class MainPage extends StackPane implements DecoratorPage {
             launchPane.getChildren().setAll(launchButton, menuButton);
         }
 
-        JFXButton installPack = new JFXButton(PackLaunch.title());
-        installPack.setOnAction(event -> packLaunch.start(true, menuButton::fire));
-        StackPane.setAlignment(installPack, Pos.BOTTOM_RIGHT);
-        StackPane.setMargin(installPack, new Insets(0, 240, 12, 0));
-        getChildren().addAll(updatePane, launchPane, installPack);
-        new LauncherHome(launchPane, launchButton, menuButton, installPack)
+        getChildren().addAll(updatePane, launchPane);
+        new LauncherHome(launchPane, launchButton, menuButton)
                 .installOn(this, selectedRepositorySnapshot, announcementPane, updatePane);
     }
 

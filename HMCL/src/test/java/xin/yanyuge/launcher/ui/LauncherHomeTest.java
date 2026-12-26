@@ -2,6 +2,7 @@
 package xin.yanyuge.launcher.ui;
 
 import com.jfoenix.controls.JFXButton;
+import com.jfoenix.controls.JFXPopup;
 import javafx.application.Platform;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.property.SimpleObjectProperty;
@@ -10,7 +11,9 @@ import javafx.scene.control.Label;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.StackPane;
+import javafx.stage.Stage;
 import org.jackhuang.hmcl.JavaFXLauncher;
+import org.jackhuang.hmcl.ui.instances.GameListPopupMenu;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.junit.jupiter.api.Test;
 
@@ -38,6 +41,40 @@ class LauncherHomeTest {
         assertNotEquals(choose.action(), empty.action());
     }
 
+    /// The home popup offers manual installation even with no visible rows. Other callers get only the list.
+    @Test
+    void manualInstallDismissesTheInstanceMenu() throws Exception {
+        assumeTrue(JavaFXLauncher.isStarted());
+        CompletableFuture.runAsync(() -> {
+            var owner = new JFXButton("Switch");
+            var stage = new Stage();
+            try {
+                var scene = new Scene(new StackPane(owner), 400, 200);
+                scene.getStylesheets().addAll("/assets/css/blue.css", "/assets/css/root.css");
+                stage.setScene(scene);
+                stage.setOpacity(0);
+                stage.show();
+                var installs = new AtomicInteger();
+                var action = LauncherHome.installAction(owner, installs::incrementAndGet);
+                var popup = GameListPopupMenu.showAndGetPopup(owner, JFXPopup.PopupVPosition.BOTTOM,
+                        JFXPopup.PopupHPosition.RIGHT, 0, -owner.getHeight(), List.of(), action);
+                assertSame(popup.getScene(), action.getScene());
+                assertTrue(action.getHeight() > 0);
+                assertEquals(0, installs.get());
+                action.fire();
+                assertFalse(popup.isShowing());
+                assertEquals(1, installs.get());
+
+                var plain = GameListPopupMenu.showAndGetPopup(owner, JFXPopup.PopupVPosition.BOTTOM,
+                        JFXPopup.PopupHPosition.RIGHT, 0, -owner.getHeight(), List.of());
+                assertInstanceOf(GameListPopupMenu.class, plain.getPopupContent());
+                assertTrue(GameListPopupMenu.hideShowing(owner));
+            } finally {
+                stage.close();
+            }
+        }, Platform::runLater).get(15, TimeUnit.SECONDS);
+    }
+
     /// At minimum width the instance name yields space to the launch target. Returning to
     /// HMCL's layout must restore exactly the same controls and their original handlers.
     @Test
@@ -57,19 +94,18 @@ class LauncherHomeTest {
             menu.getStyleClass().add("menu-button");
             var actions = new HBox(launch, menu);
             actions.getStyleClass().add("launch-pane");
-            var install = new JFXButton("Install server pack");
             var announcement = new StackPane();
             announcement.setPrefHeight(180);
             var update = new StackPane();
             update.setMinHeight(55);
-            var page = new StackPane(announcement, update, actions, install);
+            var page = new StackPane(announcement, update, actions);
             var root = new StackPane(page);
             var scene = new Scene(root, 560, 410);
             scene.getStylesheets().addAll("/assets/css/blue.css", "/assets/css/root.css");
             var active = new SimpleBooleanProperty(false);
             LauncherStyle.install(root, active);
             var status = new SimpleObjectProperty<>(LauncherHome.describe(true, 0, null));
-            new LauncherHome(actions, launch, menu, install).bind(page, status, announcement, update, active);
+            new LauncherHome(actions, launch, menu).bind(page, status, announcement, update, active);
 
             for (int cycle = 0; cycle < 2; cycle++) {
                 announcement.setPrefHeight(cycle == 0 ? 180 : 500);
@@ -78,6 +114,7 @@ class LauncherHomeTest {
                 root.applyCss();
                 root.layout();
                 assertFalse(menu.isVisible());
+                assertEquals(status.get().action(), launch.getText());
                 assertTrue(menu.getWidth() > 0, "Right-click popup needs a laid out anchor");
                 assertTrue(launch.getWidth() > 0);
                 double width = launch.getWidth();
@@ -100,13 +137,12 @@ class LauncherHomeTest {
                 active.set(false);
                 root.applyCss();
                 root.layout();
-                assertEquals(List.of(announcement, update, actions, install), page.getChildren());
+                assertEquals(List.of(announcement, update, actions), page.getChildren());
                 assertEquals(List.of(launch, menu), actions.getChildren());
                 assertSame(graphic, launch.getGraphic());
                 assertTrue(launch.isDefaultButton());
                 assertFalse(launch.textProperty().isBound());
                 assertFalse(menu.visibleProperty().isBound());
-                assertNull(install.getGraphic());
                 launch.fire();
             }
             assertEquals(4, clicks.get());
