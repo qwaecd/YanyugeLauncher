@@ -10,7 +10,7 @@
 
 | 启动器资源 | 官网来源 | 处理 |
 | --- | --- | --- |
-| `yanyuge-horizontal.svg` | `public/brand/black/yanyuge-horizontal.svg` | 为兼容 JavaFX SVG 解码器，显式写出位移的第二个参数 0，并在路径上声明原有的奇偶填充规则。保留原图形、配色与比例 |
+| `yanyuge-horizontal.svg` | `public/brand/black/yanyuge-horizontal.svg` | 为兼容 JavaFX SVG 解码器，显式写出位移的第二个参数 0，并在路径上声明原有的奇偶填充规则。标题中的非 ASCII 字符使用 XML 数字字符引用，避免 fxsvgimage 按系统默认编码转码时破坏 UTF-8。保留原图形、配色与比例 |
 | `lake.webp` | `public/scenery/8.webp` | 原文件，展示时按窗口大小居中裁切 |
 | `curious-fox.svg` | `src/ui/EmptyState.tsx` 中的 `CuriousFox` | 从 JSX 提取 SVG，使用官网朱砂红替代 CSS 变量，保留原路径 |
 
