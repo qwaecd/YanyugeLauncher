@@ -4,6 +4,7 @@ import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Unmodifiable;
 
+import cn.qwaecd.publisher.storage.CosStorage;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -34,6 +35,14 @@ final class Configuration {
 
     /// 字段路径对应的来源位置，不保留源文本。
     private final Map<String, String> positions = new HashMap<>();
+
+    /// 与可输出的配置树分离，只在选中 COS 连接后交给存储适配器。
+    private final transient Map<String, CosStorage.Credentials> cosCredentials = new HashMap<>();
+
+    /// 只允许读取通过配置校验的 COS 连接。
+    CosStorage.Credentials cosCredentials(String connection) {
+        return Objects.requireNonNull(cosCredentials.get(connection));
+    }
 
     /// 同一次解析的独立错误。
     final List<String> errors = new ArrayList<>();
@@ -109,7 +118,8 @@ final class Configuration {
         }
         for (String name : keys) {
             if (!known.contains(name)) {
-                String key = path + (name.matches("[a-zA-Z0-9_-]{1,64}") ? name : "<未知>");
+                String key = path + (!schema.equals("storage.*.credentials.") && name.matches("[a-zA-Z0-9_-]{1,64}")
+                        ? name : "<未知>");
                 positions.put(key, location(Objects.requireNonNull(source).inputPositionOf(List.of(name))));
                 error(key, "未知字段");
             }
@@ -175,8 +185,12 @@ final class Configuration {
                     || name.endsWith("_file") || name.equals("storage_config"))
                     && (s.contains("PRIVATE KEY") || s.chars().anyMatch(Character::isISOControl)))
                 error(key, "需要文件系统路径，不能直接填写密钥或控制字符");
-            if (s.isBlank() && !name.equals("prefix") || name.endsWith("_env") && !s.matches("[A-Za-z_][A-Za-z0-9_]*"))
-                error(key, "不能为空，环境变量必须填写变量名");
+            if (s.isBlank() && !name.equals("prefix"))
+                error(key, "不能为空");
+            else if (name.endsWith("_env") && !s.matches("[A-Za-z_][A-Za-z0-9_]*"))
+                error(key, "需要环境变量名");
+            else if (field.path().startsWith("storage.*.credentials.") && s.chars().anyMatch(Character::isISOControl))
+                error(key, "COS 凭据不能包含控制字符");
             String choices = switch (field.path()) {
                 case "game.loader" -> "legacyfabric|fabric|forge|cleanroom|neoforge|liteloader|quilt";
                 case "rules[].kind" -> "config|resourcepack|shaderpack|script|other";
@@ -283,7 +297,7 @@ final class Configuration {
         return config;
     }
 
-    /// 仅在展示边界脱敏，业务命令保留原始路径。
+    /// COS 凭据已在校验时隔离，其余路径和引用在展示边界脱敏。
     static JsonObject display(JsonObject config) {
         redact(config);
         return config;
@@ -320,7 +334,7 @@ final class Configuration {
         }
     }
 
-    /// 后端专有字段互斥，凭据仅校验引用名称。
+    /// 后端专有字段互斥，主配置与共享文件使用相同的凭据规则。
     private void checkStorage(String id, JsonObject connection) {
         String path = "storage." + id;
         if (!connection.has("type"))
@@ -335,13 +349,35 @@ final class Configuration {
             }
             if (connection.has("root"))
                 error(path + ".root", "COS 不支持本地目录");
-            if (connection.has("credentials")) {
-                for (String key : List.of("secret_id_env", "secret_key_env")) {
-                    if (!connection.getAsJsonObject("credentials").has(key))
-                        error(path + ".credentials." + key, "COS 必填字段");
-                }
+            if (connection.has("credentials"))
+                checkCredentials(id, connection.getAsJsonObject("credentials"));
+        }
+    }
+
+    /// 每个 COS 连接独立选择一组凭据。令牌也必须同源，绝不从另一组补齐。
+    private void checkCredentials(String id, JsonObject fields) {
+        String path = "storage." + id + ".credentials";
+        boolean env = fields.keySet().stream().anyMatch(key -> key.endsWith("_env"));
+        if (env && fields.keySet().stream().anyMatch(key -> !key.endsWith("_env"))) {
+            error(path, "COS 凭据不能混用直接值和环境变量，临时令牌也必须使用同一种方式");
+            return;
+        }
+        if (fields.isEmpty()) {
+            error(path, "请填写 secret_id 和 secret_key，或 secret_id_env 和 secret_key_env");
+            return;
+        }
+        String suffix = env ? "_env" : "";
+        for (String key : List.of("secret_id" + suffix, "secret_key" + suffix)) {
+            if (!fields.has(key)) {
+                error(path + "." + key, "COS 必填字段");
+                return;
             }
         }
+        @Nullable JsonElement token = fields.get("session_token" + suffix);
+        cosCredentials.put(id, new CosStorage.Credentials(fields.get("secret_id" + suffix).getAsString(),
+                fields.get("secret_key" + suffix).getAsString(), token == null ? null : token.getAsString(), env));
+        // 扫描、构建、日志与配置展示只接触脱敏后的配置树，保留字段名便于核对来源。
+        fields.asMap().replaceAll((key, value) -> new com.google.gson.JsonPrimitive("***"));
     }
 
     /// 保留原始 URL 拼写，仅开发模式允许指定端口的 IPv4 回环地址。

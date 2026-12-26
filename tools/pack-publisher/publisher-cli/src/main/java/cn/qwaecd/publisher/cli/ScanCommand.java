@@ -189,7 +189,9 @@ final class ScanCommand {
         @Nullable String change = field(pack, "changelog");
         if (pack.has("changelog_file")) {
             Path file = base.resolve(pack.get("changelog_file").getAsString()).normalize();
-            if (!ScanPaths.check(file).isRegularFile() || Files.size(file) > 4 * 1024 * 1024)
+            // 主配置和共享存储配置可含 COS 凭据，不能通过更新说明绕过扫描保护。
+            if (request.protectedPaths().contains(file) || !ScanPaths.check(file).isRegularFile()
+                    || Files.size(file) > 4 * 1024 * 1024)
                 throw new IOException();
             change = Files.readString(file);
         }

@@ -34,24 +34,55 @@ public final class CosStorage implements StorageBackend {
     /// 内容缓存时间。
     private final int maxAge;
 
-    /// 仅解析环境变量名，临时凭据要求同时提供令牌。
+    /// 同一连接的三项均为环境变量名或均为直接值。延迟到实际打开存储时才解析变量。
+    @NotNullByDefault
+    public record Credentials(String secretId, String secretKey, @Nullable String sessionToken, boolean fromEnvironment) {
+        /// 空值一律拒绝，直接填写的值不作变量名解析。
+        private String value(String field) throws AccessDeniedException {
+            @Nullable String result = fromEnvironment ? System.getenv(field) : field;
+            if (result == null || result.isBlank())
+                throw new AccessDeniedException("COS");
+            return result;
+        }
+
+        /// 根据是否提供令牌选择长期凭据或临时凭据。
+        COSCredentials resolve() throws AccessDeniedException {
+            String id = value(secretId);
+            String key = value(secretKey);
+            return sessionToken == null ? new BasicCOSCredentials(id, key)
+                    : new BasicSessionCredentials(id, key, value(sessionToken));
+        }
+
+        /// 禁止记录默认的字段文本，包含环境变量名也不展示。
+        @Override
+        public String toString() {
+            return "Credentials[***]";
+        }
+    }
+
+    /// 兼容按环境变量名打开连接的调用。
     public static CosStorage open(String bucket, String region, String prefix, String idEnv, String keyEnv,
                                   @Nullable String tokenEnv, int connect, int request, int retries, int maxAge)
             throws IOException {
         return open(bucket, region, prefix, idEnv, keyEnv, tokenEnv, connect, request, retries, maxAge, null);
     }
 
-    /// 代理仅传给当前 SDK 实例，COS 请求仍使用 HTTPS。
+    /// 兼容按环境变量名和单次代理打开连接的调用。
     public static CosStorage open(String bucket, String region, String prefix, String idEnv, String keyEnv,
                                   @Nullable String tokenEnv, int connect, int request, int retries, int maxAge,
+                                  @Nullable InetSocketAddress proxy) throws IOException {
+        return open(bucket, region, prefix, new Credentials(idEnv, keyEnv, tokenEnv, true),
+                connect, request, retries, maxAge, proxy);
+    }
+
+    /// 代理仅传给当前 SDK 实例，两种凭据来源共用相同的 HTTPS 客户端配置。
+    public static CosStorage open(String bucket, String region, String prefix, Credentials credentials,
+                                  int connect, int request, int retries, int maxAge,
                                   @Nullable InetSocketAddress proxy) throws IOException {
         if (!bucket.matches("[a-z0-9][a-z0-9-]*-[0-9]+") || !region.matches("[a-z]+-[a-z0-9-]+"))
             throw new IllegalArgumentException("INVALID_ENDPOINT");
         StorageBackend.prefix(prefix);
-        String id = credential(idEnv);
-        String key = credential(keyEnv);
-        COSCredentials credentials = tokenEnv == null ? new BasicCOSCredentials(id, key)
-                : new BasicSessionCredentials(id, key, credential(tokenEnv));
+        COSCredentials resolved = credentials.resolve();
         var config = new ClientConfig(new Region(region));
         config.setHttpProtocol(HttpProtocol.https);
         if (proxy != null) {
@@ -65,15 +96,7 @@ public final class CosStorage implements StorageBackend {
         config.setSocketTimeout(Math.multiplyExact(request, 1000));
         config.setRequestTimeout(Math.multiplyExact(request, 1000));
         config.setRequestTimeOutEnable(true);
-        return new CosStorage(new COSClient(credentials, config), bucket, prefix, retries, maxAge);
-    }
-
-    /// 缺密钥时不发请求。
-    private static String credential(String name) throws AccessDeniedException {
-        @Nullable String value = System.getenv(name);
-        if (value == null || value.isBlank())
-            throw new AccessDeniedException("COS");
-        return value;
+        return new CosStorage(new COSClient(resolved, config), bucket, prefix, retries, maxAge);
     }
 
     /// 可注入模拟 SDK 客户端。

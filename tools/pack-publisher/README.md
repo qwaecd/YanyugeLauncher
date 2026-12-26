@@ -28,6 +28,36 @@ java -jar $jar config show --target staging
 
 替换模板中的示例值。默认读取当前目录的 `publisher.toml`，可用 `--config <文件>` 指定。两个配置命令只读，均不读取环境凭据、游戏或密钥文件。成功退出码为 0，内部错误为 1，参数错误为 2，配置错误为 3。诊断写入标准错误。
 
+## COS 凭据
+
+在 `publisher.toml` 的 `[publish]` 表中设置 `storage_config = "storage.toml"`，并让目标的 `storage` 指向连接名，例如 `"cloud"`。以下连接可放在本机独立的 `storage.toml` 中，也可以直接放在主配置中。只声明一次。
+
+```toml
+[storage.cloud]
+type = "cos"
+region = "ap-shanghai"
+bucket = "example-1234567890"
+
+[storage.cloud.credentials]
+secret_id = "<SecretId>"
+secret_key = "<SecretKey>"
+# 临时凭据需要下一项
+# session_token = "<SessionToken>"
+```
+
+如需沿用环境变量，将上面的 `credentials` 表完整替换为以下内容。
+
+```toml
+[storage.cloud.credentials]
+secret_id_env = "COS_SECRET_ID"
+secret_key_env = "COS_SECRET_KEY"
+# session_token_env = "COS_SESSION_TOKEN"
+```
+
+每个连接独立选择一种方式。同一连接内 ID、密钥和可选的临时令牌必须同源，字段缺失或为空时不会从另一组补齐。长期凭据省略令牌字段。`config validate` 只校验配置，`config show` 将凭据值和环境变量名全部显示为 `***`。环境变量在打开 COS 连接时才读取。
+
+**直接填写会在磁盘上保存明文凭据。** 请限制文件访问权限，避免将其放入仓库、游戏输入或分发包。目标、前缀和上传参数仍在主配置中，完整示例见 `java -jar $jar docs storage/cos`。
+
 ## 离线扫描
 
 准备好配置中列出的每个输入路径后运行：

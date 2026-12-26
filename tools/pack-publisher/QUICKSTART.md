@@ -17,9 +17,11 @@
 | 整合包 | 填写包 ID、展示版本、Minecraft 和加载器版本。`input.root` 指向包含 `mods` 的实例目录，`include` 只保留实际存在且允许分发的目录。替换模板中的示例 Mod ID 和文件规则。 |
 | 签名 | `signing.trusted_public_keys` 指向团队认可的公钥。签名机上的 `PACK_PRIVATE_KEY_PATH` 填写配套私钥的**文件路径**。已有项目不要重新生成密钥。 |
 | 发布目标 | 核对目标名、地域、桶名和对象前缀。`public_url` 填玩家实际访问的 HTTPS 订阅目录，保留末尾的 `/`。要验证玩家可访问性，设置 `verification = "public"`。 |
-| 访问凭据 | 在运行工具的环境中配置 `COS_SECRET_ID`、`COS_SECRET_KEY`。仅临时凭据需要 `COS_SESSION_TOKEN`。使用 CurseForge 时准备 `CURSEFORGE_API_KEY`。 |
+| 访问凭据 | COS 可选环境变量 `COS_SECRET_ID`、`COS_SECRET_KEY`，或直接在连接的 `credentials` 表填写 `secret_id`、`secret_key`。临时凭据还需同一来源的令牌。使用 CurseForge 时准备 `CURSEFORGE_API_KEY`。 |
 
-私钥和凭据不要写进配置、聊天或分发包。工作目录应与游戏实例分开，同一目标一次只由一人发布。
+直接填写 COS 凭据时，建议把连接放在本机受保护的 `storage.toml`，在主配置的 `[publish]` 下添加 `storage_config = "storage.toml"`。临时凭据填写 `session_token`。选择环境变量方式时对应字段为 `session_token_env`。两种方式不能在同一连接中混用。
+
+签名私钥内容不能写入配置。含明文凭据的文件不要提交或随工具分发。工作目录应与游戏实例分开，同一目标一次只由一人发布。
 
 ### 接收已有签名密钥（仅授权签名人）
 

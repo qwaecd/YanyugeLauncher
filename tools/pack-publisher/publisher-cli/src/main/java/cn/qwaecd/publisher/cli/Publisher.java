@@ -338,7 +338,7 @@ public final class Publisher {
                 var verify = result.getAsJsonObject("verify");
                 var options = new RemoteOptions(verify.get("connect_timeout_seconds").getAsInt(),
                         verify.get("request_timeout_seconds").getAsInt(), verify.get("read_timeout_seconds").getAsInt(), proxy);
-                return check(file, result, flags.containsKey("--remote"), flags.containsKey("--dry-run"), options);
+                return check(file, result, config, flags.containsKey("--remote"), flags.containsKey("--dry-run"), options);
             }
             if (command.equals("scan") || command.equals("build"))
                 return scan(file, result, flags, proxy);
@@ -355,7 +355,7 @@ public final class Publisher {
     }
 
     /// 对已落盘的产物独立校验，完全绕过扫描、密钥环境变量和报告写入。
-    private int check(Path file, JsonObject config, boolean remote, boolean dry, RemoteOptions options) {
+    private int check(Path file, JsonObject config, Configuration connections, boolean remote, boolean dry, RemoteOptions options) {
         try {
             Path base = Objects.requireNonNull(file.getParent());
             String name = config.getAsJsonObject("publish").get("target").getAsString();
@@ -371,7 +371,7 @@ public final class Publisher {
             if (command.equals("diff"))
                 return success(checks.diff(target.get("verification").getAsString().equals("storage")));
             if (command.equals("publish") || command.equals("status"))
-                return publish(base, output, name, config, target, keys, checks, dry, options);
+                return publish(base, output, name, config, target, connections, keys, checks, dry, options);
             return success(checks.verify(remote, options));
         } catch (RemoteFailure.Unavailable e) {
             return finish(8, "REMOTE_UNAVAILABLE", null, List.of(e.getMessage()), e.failure);
@@ -388,7 +388,7 @@ public final class Publisher {
     }
 
     /// 按选择的目标建立连接，私钥及平台配置不参与存储操作。
-    private int publish(Path base, Path output, String name, JsonObject config, JsonObject target,
+    private int publish(Path base, Path output, String name, JsonObject config, JsonObject target, Configuration connections,
                         List<java.security.PublicKey> keys, cn.qwaecd.publisher.core.SnapshotChecks checks, boolean dry,
                         RemoteOptions options)
             throws InterruptedException, java.security.GeneralSecurityException, cn.qwaecd.publisher.core.VersionConflict {
@@ -409,12 +409,9 @@ public final class Publisher {
                 backend = new cn.qwaecd.publisher.storage.LocalStorage(root, prefix);
                 destination = "local:" + site;
             } else {
-                var credentials = connection.getAsJsonObject("credentials");
                 String bucket = connection.get("bucket").getAsString();
                 String region = connection.get("region").getAsString();
-                backend = cn.qwaecd.publisher.storage.CosStorage.open(bucket, region, prefix,
-                        credentials.get("secret_id_env").getAsString(), credentials.get("secret_key_env").getAsString(),
-                        credentials.has("session_token_env") ? credentials.get("session_token_env").getAsString() : null,
+                backend = cn.qwaecd.publisher.storage.CosStorage.open(bucket, region, prefix, connections.cosCredentials(storage),
                         upload.get("connect_timeout_seconds").getAsInt(), upload.get("request_timeout_seconds").getAsInt(),
                         upload.get("max_retries").getAsInt(), upload.get("cache_max_age_seconds").getAsInt(), options.proxy());
                 destination = "cos:" + region + "/" + bucket + "/" + prefix;

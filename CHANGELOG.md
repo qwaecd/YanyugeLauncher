@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- 整合包发布 CLI 支持在主配置或独立存储配置中[直接填写 COS 凭据](tools/pack-publisher/README.md#cos-凭据)，保留环境变量方式。同一连接不能混用两种来源，配置展示和日志均隐藏凭据。
+
 - 整合包发布 CLI 支持在授权签名人之间[导出和导入加密密钥包](tools/pack-publisher/README.md#交接已有签名密钥)，导入前可核对公钥指纹。启动器和整合包信任配置保持不变。
 
 - 整合包发布 CLI 增加公开校验超时配置、文件级失败原因和单次命令的 HTTP 代理参数，详见[使用指南](tools/pack-publisher/README.md#远程校验与代理)。

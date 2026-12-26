@@ -5,6 +5,8 @@ import cn.qwaecd.publisher.core.StorageBackend;
 import org.jetbrains.annotations.NotNullByDefault;
 
 import com.qcloud.cos.COS;
+import com.qcloud.cos.auth.BasicCOSCredentials;
+import com.qcloud.cos.auth.BasicSessionCredentials;
 import com.qcloud.cos.exception.CosServiceException;
 import com.qcloud.cos.model.*;
 import org.junit.jupiter.api.Test;
@@ -22,6 +24,28 @@ class StorageTest {
     /// 临时普通文件。
     @TempDir
     Path temp;
+
+    /// 使用合成值验证 SDK 凭据类型和令牌传递，不建立远端连接。
+    @Test
+    void credentialSources() throws Exception {
+        String id = java.util.UUID.randomUUID().toString();
+        String key = java.util.UUID.randomUUID().toString();
+        String token = java.util.UUID.randomUUID().toString();
+        var direct = new CosStorage.Credentials(id, key, null, false);
+        var permanent = assertInstanceOf(BasicCOSCredentials.class, direct.resolve());
+        assertEquals(id, permanent.getCOSAccessKeyId());
+        assertEquals(key, permanent.getCOSSecretKey());
+        var temporary = new CosStorage.Credentials(id, key, token, false);
+        var session = assertInstanceOf(BasicSessionCredentials.class, temporary.resolve());
+        assertEquals(id, session.getCOSAccessKeyId());
+        assertEquals(key, session.getCOSSecretKey());
+        assertEquals(token, session.getSessionToken());
+        var missing = new CosStorage.Credentials("UNSET_" + id.replace("-", ""), "UNSET_KEY", null, true);
+        assertThrows(AccessDeniedException.class, missing::resolve);
+        assertEquals("Credentials[***]", direct.toString());
+        assertEquals(direct.toString(), temporary.toString());
+        assertEquals(direct.toString(), missing.toString());
+    }
 
     /// 模拟首次限流、后续命中、拒绝访问，验证无隐式 ACL 和分块边界。
     @Test

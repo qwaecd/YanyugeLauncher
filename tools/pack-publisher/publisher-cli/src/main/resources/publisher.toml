@@ -50,6 +50,8 @@ trusted_public_keys = ["./keys/public-key.pem"]
 
 [publish]
 target = "staging"
+# 可将 COS 连接单独放在本机受保护的文件中，凭据填写方式见 docs storage/cos。
+# storage_config = "./storage.toml"
 
 # 公开订阅地址必须以 / 结尾。storage 仅验证存储端。
 [targets.staging]
