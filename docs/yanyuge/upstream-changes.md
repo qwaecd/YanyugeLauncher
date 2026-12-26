@@ -15,7 +15,8 @@ a2c98af57d21f90dd189b17fd5373f1908b5433b
 | `Metadata.java` | 名称、应用标识、稳定版清单及更新日志地址 | 核对共享目录、品牌、下载地址及 stable.html 拼接规则 | 支持外部品牌配置 |
 | `ui/Controllers.java`、`ui/FXUtils.java`、`ui/main/MainPage.java` | 标题状态、自绘标题栏和窗口图标 | 复测验签、标题栏和任务栏图标 | 有等效品牌入口 |
 | `ui/main/MainPage.java` | 原空实例分支固定安装最新原版，无配置或扩展点可替换。委托 PackLaunch，并增加独立首装按钮与对应提示 | 复核仓库加载、选择菜单、普通启动及首装单次启动，核对 GameBuilder 布局、modpack.cfg 与隔离规则 | 上游允许注入空仓库动作和自定义安装按钮 |
-| `ui/instances/ModListPage.java` | 上游没有按实例过滤 Mod 操作的扩展点。扫描时加载 PackModAccess，行标签、开关、导入、批量操作、更新检查和还原菜单共用权限 | 复核行复用、异步刷新、禁用和备份后缀、全量及选中项更新、新增操作入口和其他 Provider 回归 | 上游提供统一的 Mod 权限和标签扩展点，覆盖单项和批量入口 |
+| `setting/LauncherSettings.java`、`ui/main/SettingsPage.java` | 通用设置页无外部插槽，工作区配置无下游字段注册接口。增加可保留未知值的 yanyugeDevelopmentPacks 属性和开发构建面板入口，业务在 PackSettings、PackSettingsPane 中 | 复核旧配置、只读工作区、自动保存和重启回填，确保 CI 与正式版忽略配置、隐藏入口，保留独立的启动器更新设置 | 上游提供工作区属性注册和通用设置页扩展点 |
+| `ui/instances/ModListPage.java` | 上游没有按实例过滤 Mod 操作的扩展点。在 FX 线程捕获只读订阅设置快照，交给扫描线程加载 PackModAccess，行标签、开关、导入、批量操作、更新检查和还原菜单共用权限 | 复核工作区公钥与实例绑定、行复用、异步刷新、禁用和备份后缀、全量及选中项更新、新增操作入口和其他 Provider 回归 | 上游提供统一的 Mod 权限和标签扩展点，覆盖单项和批量入口 |
 | `game/LauncherHelper.java` | Provider 补全受完整性开关控制，启动注入器无法跟踪进程。为独立恢复、首装免复查、启动前检查及进程锁交接增加 PackStartup 调用 | 复核账号与设置继承、脚本导出、任务取消、进程创建和启动器先退出，确认继续只启动一次 | 上游提供独立于完整性开关的启动前异步拦截及进程创建、失败回调 |
 | `ui/main/AboutPage.java`、`FeedbackPage.java` | 署名与反馈入口 | 保留上游版权和来源 | 支持自有页面配置 |
 | `setting/Accounts.java`、`ui/account/` 下的 `AccountListItemSkin.java`、`CreateAccountPane.java`、`MicrosoftAccountLoginPane.java` | 身份和缺少 ID 提示 | 核对登录方式和安全提醒 | 支持独立信任策略 |

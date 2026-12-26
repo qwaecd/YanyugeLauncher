@@ -43,18 +43,29 @@ public final class PackModAccess {
         this.protectedPaths = Set.copyOf(protectedPaths);
     }
 
-    /// On the scan worker, verify the installed publication once and only for this provider.
+    /// Callers without a workspace use only the built-in keys.
     public static PackModAccess load(DefaultGameInstance instance, Collection<LocalModFile> files) {
-        return load(instance, files, null);
+        return load(instance, files, PackSettings.DEFAULT);
     }
 
-    /// Tests supply their own trust anchor. Production always uses the built-in keys.
-    static PackModAccess load(DefaultGameInstance instance, Collection<LocalModFile> files, @Nullable PackTrust trust) {
+    /// Reuse the immutable workspace snapshot from the FX thread without reading UI properties on the worker.
+    public static PackModAccess load(DefaultGameInstance instance, Collection<LocalModFile> files, PackSettings settings) {
+        return load(instance, files, settings, null);
+    }
+
+    /// Supply isolated trust directly in fixtures.
+    static PackModAccess load(DefaultGameInstance instance, Collection<LocalModFile> files, PackTrust trust) {
+        return load(instance, files, PackSettings.DEFAULT, trust);
+    }
+
+    /// On the scan worker, verify the installed publication once and only for this provider.
+    private static PackModAccess load(DefaultGameInstance instance, Collection<LocalModFile> files,
+                                      PackSettings settings, @Nullable PackTrust trust) {
         @Nullable PackManifest manifest = null;
         if (PackSubscriptions.recognizes(instance.getModpackConfigurationFile())) {
             try {
                 PackPlanner.checkedRoot(instance);
-                manifest = new PackSubscriptions(instance, trust == null ? PackTrust.production() : trust)
+                manifest = new PackSubscriptions(instance, trust == null ? PackTrust.installed(settings) : trust)
                         .load().orElseThrow(IOException::new).manifest();
             } catch (IOException | java.security.GeneralSecurityException e) {
                 return READ_ONLY;

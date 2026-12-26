@@ -36,7 +36,8 @@ public final class PackStartup {
             launch.run();
             return;
         }
-        var check = new PackCheck(instance, instance.getRepository().getDependency(), PackTrust::production, game);
+        var packs = PackSettings.current();
+        var check = new PackCheck(instance, instance.getRepository().getDependency(), () -> PackTrust.installed(packs), game);
         CompletableFuture.supplyAsync(check::managed, Schedulers.io()).whenCompleteAsync((managed, error) -> {
             if (Controllers.isStopped())
                 return;

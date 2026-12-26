@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class PackBuildTest {
     /// A fresh loader avoids sharing cached build identity or trust anchors between test cases.
     @ParameterizedTest
-    @ValueSource(strings = {"development", "ci", "release"})
+    @ValueSource(strings = {"development", "ci", "release", "unknown", ""})
     void buildIsolation(String build, @TempDir Path root) throws Exception {
         Files.writeString(Files.createDirectory(root.resolve("assets")).resolve("hmcl.properties"),
                 "yanyuge.build=" + build + "\n");
@@ -40,6 +40,7 @@ class PackBuildTest {
             assertEquals("https://content.yanyuge.qwaecd.cn/packs/main/",
                     probe.getMethod("productionDirectory").invoke(null));
             assertEquals(!build.equals("release"), probe.getMethod("acceptsDevelopmentKey").invoke(null));
+            assertEquals(build.equals("development"), probe.getMethod("customSubscription").invoke(null));
         }
     }
 
@@ -49,6 +50,35 @@ class PackBuildTest {
         /// Confirm the resource was read instead of accepting the launcher's fallback value.
         public static String identity() {
             return JarUtils.getAttribute("yanyuge.build", "missing");
+        }
+
+        /// Even an already populated workspace must not enable custom installs or updates in CI or release builds.
+        public static boolean customSubscription() throws Exception {
+            var key = KeyPairGenerator.getInstance("Ed25519").generateKeyPair().getPublic();
+            var source = PackSettings.Subscription.parse("http://127.0.0.1:18961/test/",
+                    Base64.getEncoder().encodeToString(key.getEncoded()));
+            var configured = PackSettings.DEFAULT.select(source).approve(source);
+            var installed = PackTrust.installed(configured);
+            installed.checkDirectory(PackSettings.MAIN);
+            if (!Distribution.DEVELOPMENT) {
+                if (PackSettings.current().custom() != null)
+                    throw new AssertionError();
+                try {
+                    installed.checkDirectory(source.uri());
+                    throw new AssertionError();
+                } catch (java.io.IOException ignored) {
+                    // The workspace key cannot enable HTTP in a production context.
+                }
+                try {
+                    PackTrust.custom(source);
+                    throw new AssertionError();
+                } catch (GeneralSecurityException expected) {
+                    return false;
+                }
+            }
+            PackTrust.custom(source).checkDirectory(source.uri());
+            installed.checkDirectory(source.uri());
+            return true;
         }
 
         /// Decode the configured production keys and check the first-install URL without network access.

@@ -1,0 +1,8 @@
+pack-publisher 由 YanyugeLauncher 下游团队维护。仓库许可及附加条款见 LICENSE。
+Apache License 2.0 (see Apache-2.0.txt):
+picocli 4.7.7 - Remko Popma - https://github.com/remkop/picocli
+tomlj 2.2.0 - Tomlj contributors - https://github.com/tomlj/tomlj
+Gson 2.14.0 - Google - https://github.com/google/gson
+Error Prone Annotations 2.48.0 - Google - https://github.com/google/error-prone
+Zip4j 2.12.0 - Srikanth Reddy Lingala - https://github.com/srikanth-lingala/zip4j
+ANTLR 4 runtime (bundled by Tomlj) - The ANTLR Project - see ANTLR-LICENSE.txt

@@ -1,0 +1,6 @@
+# 文档索引
+
+运行 docs quick-start 开始，自动化执行前先读 docs agent-guide。命令参数见 docs commands/命令名 和各命令 --help。
+配置见 config-schema、config、filters、mods、sources、signing、storage/local、storage/cos。
+生成新密钥见 commands/keygen，授权签名人交接已有密钥见 commands/key。
+上线与恢复见 publishing、recovery。自动化响应和退出码见 json。docs --all 在离线环境输出全部内容。

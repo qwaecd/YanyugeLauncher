@@ -2,8 +2,14 @@
 package xin.yanyuge.launcher.modpack.subscription;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import javafx.application.Platform;
+import javafx.scene.Scene;
+import javafx.scene.control.ButtonBase;
+import javafx.scene.control.Label;
+import javafx.scene.control.TextField;
 import org.jackhuang.hmcl.download.ComponentRemoteVersion;
 import org.jackhuang.hmcl.download.ComponentRemoteVersionList;
 import org.jackhuang.hmcl.download.DefaultCacheRepository;
@@ -21,6 +27,7 @@ import org.jackhuang.hmcl.modpack.server.ServerModpackManifest;
 import org.jackhuang.hmcl.modpack.server.ServerModpackProvider;
 import org.jackhuang.hmcl.setting.GameSettings;
 import org.jackhuang.hmcl.setting.GameSettingsPresetID;
+import org.jackhuang.hmcl.setting.LauncherSettings;
 import org.jackhuang.hmcl.task.FetchTask;
 import org.jackhuang.hmcl.task.FileDownloadTask;
 import org.jackhuang.hmcl.task.Schedulers;
@@ -37,10 +44,13 @@ import org.jetbrains.annotations.Unmodifiable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import xin.yanyuge.launcher.Distribution;
 import xin.yanyuge.launcher.modpack.download.PackDownloads;
+import xin.yanyuge.launcher.modpack.subscription.PackSettings.Subscription;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -49,6 +59,7 @@ import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.GeneralSecurityException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.Signature;
@@ -58,13 +69,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeSet;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /// Local-only integration tests with ephemeral keys and isolated HMCL metadata.
 @NotNullByDefault
@@ -147,11 +162,191 @@ class PackSubscriptionTest {
 
     /// Signs the literal wire format independently from the verifier.
     private void publish(URI directory, String json) throws Exception {
+        publish(directory, json, signer);
+    }
+
+    /// Sign a replacement publication with a separate in-memory key for trust isolation tests.
+    private void publish(URI directory, String json, KeyPair pair) throws Exception {
         Signature signature = Signature.getInstance("Ed25519");
-        signature.initSign(signer.getPrivate());
+        signature.initSign(pair.getPrivate());
         signature.update(("YanyugeServer/v1\n" + directory + "\n" + json).getBytes(StandardCharsets.UTF_8));
         responses.put(directory.getPath() + "manifest.json", json.getBytes(StandardCharsets.UTF_8));
         responses.put(directory.getPath() + "manifest.json.sig", signature.sign());
+    }
+
+    /// Invalid input never selects a fallback, contacts a host or accepts a private-key envelope.
+    @Test
+    void developmentInput() throws Exception {
+        for (String url : List.of("", "http://example.com/main/", "http://127.0.0.1/test/", "https://test.invalid:/pack/",
+                "https://example.com/main", "https://example.com/../test/", "https://example.com/test/?q",
+                "https://user@example.com/test/", "https://example.com/test/#part", PackSettings.MAIN.toString()))
+            assertThrows(IllegalArgumentException.class, () -> Subscription.parse(url, encoded(signer)));
+        for (String key : List.of("", "invalid", encoded(signer) + "suffix", "-----BEGIN PRIVATE KEY-----"))
+            assertThrows(GeneralSecurityException.class, () -> Subscription.parse(main.toString(), key));
+        String url = "https://example.com:443/test-2.0/";
+        var source = Subscription.parse(" " + url + " ", "-----BEGIN PUBLIC KEY-----\n"
+                + encoded(signer) + "\n-----END PUBLIC KEY-----");
+        assertEquals(url, source.uri().toString());
+        assertEquals(encoded(signer), source.publicKey());
+        assertEquals(DigestUtils.digestToString("SHA-256", signer.getPublic().getEncoded()), source.fingerprint());
+        assertEquals(0, requests.get());
+    }
+
+    /// Preserve unrecognized workspace data until an explicit reset and isolate a damaged historical key.
+    @Test
+    void unknownWorkspaceSettings() throws Exception {
+        var json = new JsonObject();
+        json.addProperty("yanyugeDevelopmentPacks", "unsupported");
+        var settings = LauncherSettings.fromJson(json);
+        var property = settings.developmentPacksProperty();
+        assertNotNull(property.getRawJson());
+        assertEquals(json.get("yanyugeDevelopmentPacks"),
+                JsonParser.parseString(settings.toJson()).getAsJsonObject().get("yanyugeDevelopmentPacks"));
+        property.set(PackSettings.DEFAULT);
+        assertNull(property.getRawJson());
+        var damaged = new Subscription(main.toString(), "invalid");
+        var installed = PackTrust.installed(PackSettings.DEFAULT.approve(damaged));
+        installed.checkDirectory(PackSettings.MAIN);
+        assertThrows(IOException.class, () -> installed.checkDirectory(main));
+        assertEquals(0, requests.get());
+    }
+
+    /// A scoped preview cannot authorize a different directory, and an approved key cannot take over an older instance.
+    @Test
+    void scopedKeys() throws Exception {
+        assumeTrue(Distribution.DEVELOPMENT);
+        var source = Subscription.parse(main.toString(), encoded(signer));
+        URI other = main.resolve("/other/");
+        publish(main, VECTOR);
+        publish(other, VECTOR);
+        var preview = new PackClient(PackTrust.custom(source));
+        assertThrows(IOException.class, () -> preview.fetch(other));
+        assertThrows(IOException.class, () -> preview.fetch(PackSettings.MAIN));
+        var settings = PackSettings.DEFAULT.select(source);
+        assertThrows(IOException.class, () -> new PackClient(PackTrust.installed(settings)).fetch(main));
+        assertEquals(0, requests.get());
+        var first = preview.fetch(main);
+        var second = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        var replacement = Subscription.parse(main.toString(), encoded(second));
+        String failure = PackSettingsPane.preview(replacement);
+        assertFalse(failure.contains("revision") || failure.contains(main.toString()) || failure.contains(replacement.publicKey()));
+        var approved = settings.approve(source).approve(replacement);
+        var saved = new PackClient(PackTrust.installed(approved));
+        assertThrows(IOException.class, () -> saved.fetch(other));
+        publish(main, VECTOR.replace("\"revision\":1", "\"revision\":2"), second);
+        assertThrows(IOException.class, () -> preview.fetch(main));
+        assertEquals(2, saved.fetch(main).manifest().revision());
+        assertThrows(IOException.class, () -> saved.check(first));
+        assertThrows(IOException.class, () -> PackTrust.production().reverify(first));
+        var https = Subscription.parse("https://example.com/test/", encoded(signer));
+        var different = URI.create("https://example.com/other/");
+        publish(different, VECTOR);
+        var installed = PackTrust.installed(approved.approve(https));
+        assertThrows(IOException.class, () -> installed.verify(different, responses.get("/other/manifest.json"),
+                responses.get("/other/manifest.json.sig")));
+    }
+
+    /// Exercise first installation, HMCL persistence, reset, startup update and local Mod policy with a non-main URL.
+    @Test
+    void customInstallAndReset(@TempDir Path root) throws Exception {
+        assumeTrue(Distribution.DEVELOPMENT);
+        var manager = target(root);
+        URI directory = main.resolve("/different/preview/");
+        var source = Subscription.parse(directory.toString(), encoded(signer));
+        var settings = new LauncherSettings();
+        assertFalse(settings.toJson().contains("yanyugeDevelopmentPacks"));
+        var active = PackSettings.DEFAULT.select(source).approve(source);
+        settings.developmentPacksProperty().set(active);
+        var reloaded = LauncherSettings.fromJson(JsonParser.parseString(settings.toJson()).getAsJsonObject());
+        assertEquals(active, reloaded.developmentPacksProperty().get());
+        publishRevision(directory, 1, "first");
+        var installer = new PackInstall(manager, PackTrust.custom(source));
+        var id = installer.install(source.uri()).run();
+        var repository = manager.getGameRepository();
+        repository.refresh();
+        var instance = installer.verifyInstalled(repository.getInstance(id));
+        String original = Files.readString(instance.getModpackConfigurationFile());
+        assertFalse(original.contains(encoded(signer)));
+        var other = Subscription.parse(main.toString(), encoded(KeyPairGenerator.getInstance("Ed25519").generateKeyPair()));
+        var switched = active.select(other);
+        reloaded.developmentPacksProperty().set(switched);
+        assertEquals(directory, new PackSubscriptions(instance, PackTrust.installed(switched)).load().orElseThrow().directory());
+        reloaded.developmentPacksProperty().set(switched.select(null));
+        var restored = LauncherSettings.fromJson(JsonParser.parseString(reloaded.toJson()).getAsJsonObject());
+        var defaults = Objects.requireNonNull(restored.developmentPacksProperty().get());
+        assertNull(defaults.custom());
+        assertEquals(original, Files.readString(instance.getModpackConfigurationFile()));
+        publishRevision(directory, 2, "second");
+        var game = new PackGame();
+        try {
+            var check = new PackCheck(instance, manager, () -> PackTrust.installed(defaults), game);
+            assertEquals(PackCheck.Result.LAUNCH, check.run(true).run(), check::message);
+        } finally {
+            game.release();
+        }
+        var anchors = PackTrust.installed(defaults);
+        var updated = new PackSubscriptions(instance, anchors).load().orElseThrow();
+        assertEquals(directory, updated.directory());
+        assertEquals(2, updated.manifest().revision());
+        assertEquals("second", Files.readString(instance.getRunDirectory().resolve("config/channel.txt")));
+        assertNotSame(PackModAccess.READ_ONLY, PackModAccess.load(instance, List.of(), defaults));
+        assertSame(PackModAccess.READ_ONLY, PackModAccess.load(instance, List.of()));
+    }
+
+    /// Drive the actual JavaFX actions against signed metadata without opening a player workspace or starting a game.
+    @Test
+    @EnabledIf("org.jackhuang.hmcl.JavaFXLauncher#isStarted")
+    void settingsPreview() throws Exception {
+        assumeTrue(Distribution.DEVELOPMENT);
+        URI directory = main.resolve("/preview/");
+        publishRevision(directory, 7, "preview");
+        var settings = new LauncherSettings();
+        var completed = new CompletableFuture<String>();
+        var pane = fx(() -> {
+            var editor = new PackSettingsPane(settings);
+            new Scene(editor, 580, 420);
+            editor.applyCss();
+            editor.layout();
+            var url = (TextField) editor.lookup("#pack-address");
+            var key = (TextField) editor.lookup("#pack-key");
+            var verify = (ButtonBase) editor.lookup("#pack-verify");
+            var result = (Label) editor.lookup("#pack-result");
+            url.setText(directory.toString());
+            key.setText("invalid");
+            ((ButtonBase) editor.lookup("#pack-save")).fire();
+            assertNull(settings.developmentPacksProperty().get());
+            assertFalse(result.getText().isBlank());
+            key.setText(encoded(signer));
+            assertTrue(result.getText().isEmpty());
+            result.textProperty().addListener((observable, old, value) -> {
+                if (!verify.isDisabled())
+                    completed.complete(value);
+            });
+            verify.fire();
+            assertTrue(verify.isDisabled());
+            return editor;
+        });
+        String summary = completed.get(12, TimeUnit.SECONDS);
+        assertTrue(summary.contains("Test (test)") && summary.contains("revision 7") && summary.contains("v7"), summary);
+        assertTrue(summary.contains("1.20.1") && summary.contains("forge 47"));
+        fx(() -> {
+            assertNull(settings.developmentPacksProperty().get());
+            ((ButtonBase) pane.lookup("#pack-save")).fire();
+            assertEquals(Subscription.parse(directory.toString(), encoded(signer)),
+                    Objects.requireNonNull(settings.developmentPacksProperty().get()).custom());
+            ((ButtonBase) pane.lookup("#pack-reset")).fire();
+            assertNull(Objects.requireNonNull(settings.developmentPacksProperty().get()).custom());
+            assertTrue(((TextField) pane.lookup("#pack-key")).getText().isEmpty());
+            return true;
+        });
+        assertEquals(2, requests.get());
+    }
+
+    /// Run UI operations on the toolkit thread without blocking its background completion callbacks.
+    private static <T> T fx(Callable<T> action) throws Exception {
+        var task = new FutureTask<>(action);
+        Platform.runLater(task);
+        return task.get(10, TimeUnit.SECONDS);
     }
 
     /// Cross-checks a Node.js-generated vector, including byte and directory binding.

@@ -1,0 +1,76 @@
+# 整合包发布工具 · 团队上手指南
+
+收到 JAR 后，准备好 **Java 17** 和一个独立的发布工作目录即可，无需源码或 Gradle。下文使用 Windows PowerShell，假设将收到的 JAR 重命名为 `pack-publisher.jar`，放在工作目录中。
+
+## 一、人工操作
+
+### 首次准备
+
+在工作目录打开 PowerShell，运行 `java -jar .\pack-publisher.jar --version`。能看到版本号就可以继续。
+
+直接运行 `java -jar .\pack-publisher.jar` 查看中文帮助，运行 `java -jar .\pack-publisher.jar docs index` 查看文档索引。GBK 和 UTF-8 终端通常无需设置。若窗口的输入和输出编码不同，Java 17 或 21 可能误用输入编码。此时可在当前窗口执行 `[Console]::InputEncoding = [Console]::OutputEncoding` 后重试。
+
+**接手已有整合包时**，沿用团队的 `publisher.toml` 和对应的 `.publisher` 工作目录。后者保存发布历史和恢复记录。更新工具只需替换 JAR。已有线上版本却缺少历史时，先找发布负责人核对序号。
+
+**新建项目时**，运行 `java -jar .\pack-publisher.jar init` 生成配置模板。模板默认写入本地目录。使用腾讯云 COS 时，运行 `java -jar .\pack-publisher.jar docs storage/cos`，按当前版本的示例添加存储连接和目标。
+
+| 人工确认项 | 需要准备的内容 |
+| --- | --- |
+| 整合包 | 填写包 ID、展示版本、Minecraft 和加载器版本。`input.root` 指向包含 `mods` 的实例目录，`include` 只保留实际存在且允许分发的目录。替换模板中的示例 Mod ID 和文件规则。 |
+| 签名 | `signing.trusted_public_keys` 指向团队认可的公钥。签名机上的 `PACK_PRIVATE_KEY_PATH` 填写配套私钥的**文件路径**。已有项目不要重新生成密钥。 |
+| 发布目标 | 核对目标名、地域、桶名和对象前缀。`public_url` 填玩家实际访问的 HTTPS 订阅目录，保留末尾的 `/`。要验证玩家可访问性，设置 `verification = "public"`。 |
+| 访问凭据 | COS 可选环境变量 `COS_SECRET_ID`、`COS_SECRET_KEY`，或直接在连接的 `credentials` 表填写 `secret_id`、`secret_key`。临时凭据还需同一来源的令牌。使用 CurseForge 时准备 `CURSEFORGE_API_KEY`。 |
+
+直接填写 COS 凭据时，建议把连接放在本机受保护的 `storage.toml`，在主配置的 `[publish]` 下添加 `storage_config = "storage.toml"`。临时凭据填写 `session_token`。选择环境变量方式时对应字段为 `session_token_env`。两种方式不能在同一连接中混用。
+
+签名私钥内容不能写入配置。含明文凭据的文件不要提交或随工具分发。工作目录应与游戏实例分开，同一目标一次只由一人发布。
+
+### 接收已有签名密钥（仅授权签名人）
+
+如果只上传已经签好的产物，跳过此步。若需要在新机器上签名，请原保管人用 `key export` 生成加密 ZIP，通过不同渠道接收文件和口令，另行核对公钥指纹。双方可运行 `java -jar .\pack-publisher.jar docs commands/key` 查看完整步骤。
+
+```powershell
+$fingerprint = Read-Host '输入已独立核实的公钥 SHA-256 指纹'
+java -jar .\pack-publisher.jar key import --input D:\Transfer\pack-keys.zip --output D:\Signing\received --fingerprint $fingerprint --prompt
+```
+
+成功后按返回的 `privateKeyFile` 设置 `PACK_PRIVATE_KEY_PATH`，例如 `$env:PACK_PRIVATE_KEY_PATH = 'D:\Signing\received\private.der'`。恢复出来的私钥是明文，务必限制目录访问。请沿用已核实的可信公钥。归档和私钥都不能放进工作目录、客户端或公开存储。
+
+### 日常发布
+
+先更新展示版本和待分发文件。把下面的 `dev` 换成配置中实际的目标名，例如 `[targets.dev]` 对应 `dev`。逐条执行，任一步失败就停下。
+
+```powershell
+$target = 'dev'
+java -jar .\pack-publisher.jar config validate --target $target
+java -jar .\pack-publisher.jar build --target $target
+java -jar .\pack-publisher.jar publish --target $target --dry-run
+```
+
+`build` 默认会查询外部平台并在本地生成签名产物。预演会读取目标存储，不写入。**发布前核对目标、序号、回退自托管的文件及预计上传量。** 若上传量突然增加，先检查平台查询是否失败，并确认这些文件允许公开分发。
+
+获得该目标的发布授权后，在同一窗口单独执行：
+
+```powershell
+java -jar .\pack-publisher.jar publish --target $target
+```
+
+看到 **`PUBLISHED`** 表示公开复验通过。`STORED` 只确认存储端写入成功。若退出码为 10，保留原产物，检查公开地址和缓存后重试同一条发布命令。其他中断先查 `java -jar .\pack-publisher.jar docs recovery`。
+
+如果需要逐一下载并检查包括 Modrinth 等外部来源在内的文件，可以在发布后执行下列只读命令。将端口换成本机 HTTP 代理的实际端口，直连时省略代理选项。
+
+```powershell
+java -jar .\pack-publisher.jar verify --target $target --remote --read-timeout-seconds 300 --proxy http://127.0.0.1:10809 --json
+```
+
+出现错误时查看 `errors[0].path` 和 `errors[0].reason`。更多参数见 `docs commands/verify`。
+
+## 二、交给 Agent 操作
+
+先由负责人准备好工作目录、凭据和授权范围。将下面这段复制给 Agent，补齐方括号内容。具体步骤由 Agent 从手头的 JAR 读取。
+
+> 工作目录为 [路径]，JAR 为 [文件名]，目标为 [目标名]。本次任务是 [任务]，允许的操作为 [例如允许联网查询、签名构建和发布预演]。
+>
+> 先用这个 JAR 执行 `--version` 和 `docs agent-guide`，再按需查阅 `docs` 中的相关主题及命令帮助。以该版本的内置文档为准。不要输出密钥或凭据。
+>
+> 发布前汇报目标、版本、序号、回退文件、预计上传量和异常。没有针对该目标的明确写入授权时，最多执行到预演。完成后说明实际结果和未验证项。

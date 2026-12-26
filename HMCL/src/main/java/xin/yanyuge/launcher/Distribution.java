@@ -11,7 +11,9 @@ import org.jetbrains.annotations.Nullable;
 @NotNullByDefault
 public final class Distribution {
     /// Build classification from the packaged metadata.
-    private static final String BUILD = JarUtils.getAttribute("yanyuge.build", "development");
+    private static final String BUILD = JarUtils.getAttribute("yanyuge.build", "");
+    /// Only an explicit development marker enables custom pack subscriptions, including in shared workspaces.
+    public static final boolean DEVELOPMENT = BUILD.equals("development");
     /// Whether this build requires a valid team signature.
     public static final boolean RELEASE = BUILD.equals("release");
     /// Team repository and fallback support page.

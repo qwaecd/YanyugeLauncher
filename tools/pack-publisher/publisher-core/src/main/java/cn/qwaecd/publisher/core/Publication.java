@@ -1,0 +1,254 @@
+package cn.qwaecd.publisher.core;
+
+import org.jetbrains.annotations.NotNullByDefault;
+import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.Unmodifiable;
+
+import com.google.gson.JsonObject;
+import java.io.*;
+import java.nio.channels.*;
+import java.nio.file.*;
+import java.security.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+import static cn.qwaecd.publisher.core.MetadataPair.*;
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+import static java.nio.file.StandardOpenOption.*;
+
+/// 单发布者协议。只对经过项目身份、历史和外部公钥校验的快照开放。
+@NotNullByDefault
+public record Publication(Path output, Path work, String target, String storage, String destination,
+                          String url, @Unmodifiable List<PublicKey> keys, boolean storageOnly,
+                          boolean full, int concurrency) {
+    /// 只读操作不触碰锁文件。写入获得锁后重新校验候选。
+    public JsonObject run(StorageBackend backend, SnapshotChecks checks, boolean status, boolean dry)
+            throws IOException, GeneralSecurityException, InterruptedException {
+        return run(backend, checks, status, dry, RemoteOptions.DEFAULT);
+    }
+
+    /// 公开地址校验沿用本次命令的网络策略，存储连接独立配置。
+    public JsonObject run(StorageBackend backend, SnapshotChecks checks, boolean status, boolean dry, RemoteOptions options)
+            throws IOException, GeneralSecurityException, InterruptedException {
+        if (status || dry)
+            return execute(backend, checks.current, status, true, options);
+        ScanPaths.createDirectory(work);
+        try (var channel = FileChannel.open(work.resolve("work.lock"), CREATE, WRITE, NOFOLLOW_LINKS);
+             @Nullable FileLock lock = channel.tryLock()) {
+            if (lock == null)
+                throw new OverlappingFileLockException();
+            SnapshotBuilder.verify(output, keys, url, checks.current.raw());
+            return execute(backend, checks.current, false, false, options);
+        }
+    }
+
+    /// 元数据切换是最后一步，任何对象验证失败均不得提交。
+    private JsonObject execute(StorageBackend backend, SignedManifest candidate, boolean status, boolean dry, RemoteOptions options)
+            throws IOException, GeneralSecurityException, InterruptedException {
+        var history = new PublicationHistory(work, url, keys);
+        history.read().check(candidate);
+        var journal = new PublishJournal(work, url, target, destination, keys, candidate);
+        var initial = MetadataPair.read(backend);
+        var result = new JsonObject();
+        result.addProperty("target", target);
+        result.addProperty("revision", candidate.revision());
+        result.addProperty("version", candidate.json().get("version").getAsString());
+        result.addProperty("manifestSha256", candidate.hash());
+        if (status)
+            return status(result, history, initial, candidate, options);
+        @Nullable Path pending = journal.resume(initial);
+        result.addProperty("recovering", pending != null);
+        boolean same = initial.same(MetadataPair.of(candidate));
+        if (pending == null) {
+            if (initial.absent()) {
+                if (history.recorded(target, storage))
+                    throw new VersionConflict("REMOTE_METADATA_LOST");
+            } else {
+                var previous = initial.verified(keys, url);
+                result.addProperty("storageRevision", previous.revision());
+                new PublicationHistory.Baseline(previous, null).check(candidate);
+                // 同一份原始清单可能已由另一把可信密钥签署。
+                if (Arrays.equals(previous.raw(), candidate.raw())) {
+                    same = true;
+                    candidate = previous;
+                }
+            }
+        }
+        result.addProperty("metadataUnchanged", same);
+        prepare(backend, candidate, result, dry);
+        if (dry) {
+            result.addProperty("state", "DRY_RUN");
+            return result;
+        }
+        if (!same && pending == null) {
+            requireSame(backend, initial);
+            pending = journal.begin(initial);
+        }
+        requireSame(backend, initial);
+        if (!same) {
+            Path dir = Objects.requireNonNull(pending).resolve("candidate");
+            if (!Arrays.equals(initial.signature(), candidate.signature())) {
+                backend.put(SIGNATURE, dir.resolve(SIGNATURE), SignedManifest.digest(candidate.signature()));
+                requireSame(backend, new MetadataPair(initial.raw(), candidate.signature()));
+            }
+            backend.put(MANIFEST, dir.resolve(MANIFEST), candidate.hash());
+        }
+        requireSame(backend, MetadataPair.of(candidate));
+        record(history, candidate, PublicationHistory.State.STORED);
+        if (pending != null)
+            journal.finish(pending);
+        result.addProperty("state", "STORED");
+        result.addProperty("publicVerified", false);
+        if (!storageOnly) {
+            for (int attempt = 0; attempt < 3; attempt++) {
+                try {
+                    RemoteVerification.check(url, candidate, true, options);
+                    result.addProperty("publicVerified", true);
+                    break;
+                } catch (IOException | GeneralSecurityException failure) {
+                    if (attempt < 2)
+                        Thread.sleep(500L << attempt);
+                    else
+                        publicError(result, failure);
+                }
+            }
+            if (result.get("publicVerified").getAsBoolean()) {
+                record(history, candidate, PublicationHistory.State.PUBLISHED);
+                result.addProperty("state", "PUBLISHED");
+            } else {
+                result.addProperty("publicPending", true);
+            }
+        }
+        Path reports = work.resolve("reports/publish");
+        ScanPaths.createDirectory(reports);
+        Files.writeString(reports.resolve(UUID.randomUUID() + ".json"), result.toString(), CREATE_NEW);
+        return result;
+    }
+
+    /// 防止磁盘产物被替换后误登记别的版本。
+    private void record(PublicationHistory history, SignedManifest candidate, PublicationHistory.State state)
+            throws IOException, GeneralSecurityException {
+        SnapshotBuilder.verify(output, keys, url, candidate.raw());
+        history.record(output, target, storage, state);
+    }
+
+    /// 每次切换之前及之后均校验原始字节。
+    private static void requireSame(StorageBackend backend, MetadataPair expected) throws IOException {
+        if (!MetadataPair.read(backend).same(expected))
+            throw new VersionConflict("REMOTE_CHANGED");
+    }
+
+    /// 只在最终失败时写入安全诊断，不保存 URL 或底层异常。
+    private static void publicError(JsonObject result, Exception failure) {
+        if (failure instanceof RemoteFailure.Unavailable network)
+            result.add("publicError", new com.google.gson.Gson().toJsonTree(network.failure));
+        else if (failure instanceof RemoteFailure.Mismatch mismatch)
+            result.add("publicError", new com.google.gson.Gson().toJsonTree(mismatch.failure));
+    }
+
+    /// 查询不尝试修复半对元数据。
+    private JsonObject status(JsonObject result, PublicationHistory history, MetadataPair pair, SignedManifest candidate,
+                              RemoteOptions options)
+            throws IOException, InterruptedException {
+        result.addProperty("storageConnected", true);
+        try {
+            history.checkTransactions(target);
+            result.addProperty("pendingTransaction", false);
+        } catch (VersionConflict e) {
+            result.addProperty("pendingTransaction", true);
+        }
+        if (pair.absent())
+            result.addProperty("storageState", "MISSING");
+        else {
+            try {
+                var remote = pair.verified(keys, url);
+                result.addProperty("storageRevision", remote.revision());
+                result.addProperty("storageVersion", remote.json().get("version").getAsString());
+                result.addProperty("storageState", Arrays.equals(candidate.raw(), remote.raw()) ? "SYNCED" : "DIFFERENT");
+            } catch (GeneralSecurityException e) {
+                result.addProperty("storageState", "INVALID");
+            }
+        }
+        try {
+            var remote = RemoteVerification.metadata(url, keys, options);
+            result.addProperty("publicRevision", remote.revision());
+            result.addProperty("publicVersion", remote.json().get("version").getAsString());
+            result.addProperty("publicState", Arrays.equals(candidate.raw(), remote.raw()) ? "SYNCED" : "DIFFERENT");
+        } catch (GeneralSecurityException e) {
+            result.addProperty("publicState", "INVALID");
+            publicError(result, e);
+        } catch (IOException e) {
+            result.addProperty("publicState", "UNAVAILABLE");
+            publicError(result, e);
+        }
+        return result;
+    }
+
+    /// 按摘要去重的上传项。
+    @NotNullByDefault
+    private record ObjectFile(String key, String hash, long size) {
+        /// 无可靠摘要或要求完整验证时流式复算。
+        boolean matches(StorageBackend backend, boolean full) throws IOException, GeneralSecurityException {
+            StorageBackend.@Nullable Stat stat = backend.stat(key);
+            if (stat == null || stat.size() != size)
+                return false;
+            if (!full && stat.sha256() != null)
+                return hash.equals(stat.sha256());
+            try (var input = new DigestInputStream(backend.read(key), MessageDigest.getInstance("SHA-256"))) {
+                return input.transferTo(OutputStream.nullOutputStream()) == size
+                        && hash.equals(HexFormat.of().formatHex(input.getMessageDigest().digest()));
+            }
+        }
+    }
+
+    /// 仅从签名清单生成上传计划。并发任务失败时取消尚未完成的上传并等待资源释放。
+    private void prepare(StorageBackend backend, SignedManifest manifest, JsonObject result, boolean dry)
+            throws IOException, GeneralSecurityException, InterruptedException {
+        var unique = new HashSet<String>();
+        var uploads = new ArrayList<ObjectFile>();
+        long skipped = 0;
+        for (var entry : manifest.json().getAsJsonArray("files")) {
+            var file = entry.getAsJsonObject();
+            var hash = file.get("sha256").getAsString();
+            if (!SnapshotChecks.local(file) || !unique.add(hash))
+                continue;
+            var object = new ObjectFile(ManifestV1.object(hash), hash, file.get("size").getAsLong());
+            if (object.matches(backend, full))
+                skipped += object.size;
+            else
+                uploads.add(object);
+        }
+        result.addProperty("uploadObjects", uploads.size());
+        result.addProperty("uploadBytes", uploads.stream().mapToLong(ObjectFile::size).sum());
+        result.addProperty("skipObjects", unique.size() - uploads.size());
+        result.addProperty("skipBytes", skipped);
+        if (dry || uploads.isEmpty())
+            return;
+        var pool = Executors.newFixedThreadPool(Math.min(64, concurrency));
+        var finished = new ExecutorCompletionService<Boolean>(pool);
+        try {
+            int sent = 0;
+            for (int done = 0; done < uploads.size(); done++) {
+                while (sent < uploads.size() && sent - done < Math.min(64, concurrency)) {
+                    var item = uploads.get(sent++);
+                    finished.submit(() -> {
+                        backend.put(item.key, output.resolve(item.key), item.hash);
+                        if (!item.matches(backend, true))
+                            throw new SignatureException("OBJECT_MISMATCH");
+                        return true;
+                    });
+                }
+                finished.take().get();
+            }
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof GeneralSecurityException invalid)
+                throw invalid;
+            if (e.getCause() instanceof IOException failure)
+                throw failure;
+            throw new IOException("UPLOAD_FAILED");
+        } finally {
+            pool.shutdownNow();
+            pool.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS);
+        }
+    }
+}

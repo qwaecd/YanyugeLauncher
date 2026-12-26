@@ -5,6 +5,7 @@ import javafx.beans.value.ChangeListener;
 import javafx.beans.value.ObservableValue;
 import org.jackhuang.hmcl.game.*;
 import org.jackhuang.hmcl.setting.GameDirectoryManager;
+import org.jackhuang.hmcl.setting.SettingsManager;
 import org.jackhuang.hmcl.task.Schedulers;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.task.TaskExecutor;
@@ -15,7 +16,6 @@ import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 import xin.yanyuge.launcher.Distribution;
 
-import java.net.URI;
 import java.security.GeneralSecurityException;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.Executor;
@@ -86,15 +86,40 @@ public final class PackLaunch {
             install.run();
     }
 
-    /// Fail closed before network access if distribution provisioning is incomplete.
+    /// Resolve the first-install choice once. A shared workspace cannot silently start a test pack.
     private void install(HMCLGameRepository repository, Runnable retry) {
         try {
-            if (!Distribution.PACK_ROOT.endsWith("/"))
-                throw new GeneralSecurityException("Missing pack root");
-            var installer = new PackInstall(repository.getDependency(), PackTrust.production());
-            show(repository, installer, installer.install(URI.create(Distribution.PACK_ROOT).resolve("main/")), retry);
+            var settings = PackSettings.firstInstall();
+            @Nullable PackSettings.Subscription source = settings.custom();
+            if (source == null) {
+                if (!Distribution.PACK_ROOT.endsWith("/"))
+                    throw new GeneralSecurityException("Missing pack root");
+                var installer = new PackInstall(repository.getDependency(), PackTrust.production());
+                show(repository, installer, installer.install(PackSettings.MAIN), retry);
+                return;
+            }
+            if (!SettingsManager.settings().isSavable() && !settings.approved().contains(source)) {
+                failed(text("工作区只读，无法保存新的测试订阅公钥。", "This workspace cannot save a new test key."), retry);
+                return;
+            }
+            var trust = PackTrust.custom(source);
+            String message = text("即将从测试订阅安装并启动游戏，请核对地址和公钥指纹。",
+                    "Check the test address and key fingerprint before installing and launching the game.")
+                    + "\n\n" + source.directory() + "\nSHA-256  " + source.fingerprint();
+            pending = true;
+            Controllers.dialog(new MessageDialogPane.Builder(message, title(), MessageDialogPane.MessageType.WARNING)
+                    .plainText().addAction(text("安装测试包", "Install test pack"), () -> {
+                        pending = false;
+                        if (GameDirectoryManager.getSelectedRepository() != repository || !settings.equals(PackSettings.current()))
+                            return;
+                        SettingsManager.settings().developmentPacksProperty().set(settings.approve(source));
+                        var installer = new PackInstall(repository.getDependency(), trust);
+                        show(repository, installer, installer.install(source.uri()), retry);
+                    }).addCancel(() -> pending = false).build());
         } catch (GeneralSecurityException | IllegalArgumentException e) {
-            failed(text("发行版尚未正确配置整合包地址或公钥。", "Invalid or missing pack address or release key."), retry);
+            failed(Distribution.DEVELOPMENT
+                    ? text("整合包地址或公钥无效，请检查启动器设置。", "Check the pack address and key in launcher settings.")
+                    : text("发行版尚未正确配置整合包地址或公钥。", "Invalid or missing pack address or release key."), retry);
         }
     }
 

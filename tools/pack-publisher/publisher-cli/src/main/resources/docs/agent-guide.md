@@ -1,0 +1,11 @@
+# Agent 操作指南
+
+在项目目录内用 Java 17 运行发行 JAR，以下省略 java -jar pack-publisher-0.1.0.jar。每步检查退出码、success、warnings 和 errors，失败时停止依赖该结果的后续操作。文档不授予联网、签名、部署或生产操作权限。
+
+1. 先执行 --version、config validate --json，按需用 config show --json 核对目标。配置缺失时仅在获准创建项目后运行 init。不要在命令行、聊天、报告中传递密钥。
+2. scan --offline --json 写入工作报告。联网匹配须已有授权。查看 data.report、阻塞项、可选 ID、未知 JAR、回退及分发许可。修复后重扫，必要时用 --strict。
+3. 确认输入、序号、订阅目录和签名授权。build --target staging --no-external --json 创建候选并复验，全部自托管须有分发权。需平台匹配时去掉 --no-external。NO_CHANGES 复用原件。检查 verified、revision 和报告。
+4. verify --target staging --json 和 diff --target staging --json 只读检查落盘文件和历史。baseline 为 NONE 不能证明远端为空。
+5. 确认允许访问指定后端后运行 publish --target staging --dry-run --json。核对对象数、上传体积和目标。确认单发布者及该目标明确写入授权，再单独执行 publish --target staging --json。不要自动从预演推进正式发布。
+6. storage 目标要求 STORED，public 目标要求 PUBLISHED。status --target staging --json 只读查询存储和公开元数据。获准访问外部平台后可用 verify --remote --json 完整下载复验。
+7. 退出 6 或 7 停止并核对签名及序号。8 或 9 检查连接或权限。10 保留原候选重试公开复验。11 依照 docs recovery 核对现场。12 等待工作锁释放。不要擅自删锁、清历史、重签、改桶权限或切换生产目标。

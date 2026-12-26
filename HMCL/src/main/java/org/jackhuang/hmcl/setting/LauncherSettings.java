@@ -32,6 +32,7 @@ import org.jackhuang.hmcl.util.gson.*;
 import org.jackhuang.hmcl.util.i18n.SupportedLocale;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
+import xin.yanyuge.launcher.modpack.subscription.PackSettings;
 
 import java.nio.file.Path;
 import java.util.*;
@@ -480,6 +481,15 @@ public final class LauncherSettings extends ObservableSetting implements JsonSch
     }
 
     // Networks
+
+    /// Development pack defaults and directory-scoped public keys for this workspace only.
+    @SerializedName("yanyugeDevelopmentPacks")
+    private final RawPreservingObjectProperty<@Nullable PackSettings> developmentPacks = new RawPreservingObjectProperty<>();
+
+    /// Keep unrecognized development data intact when another build saves unrelated preferences.
+    public RawPreservingObjectProperty<@Nullable PackSettings> developmentPacksProperty() {
+        return developmentPacks;
+    }
 
     /// Whether HMCL automatically selects the number of download threads.
     @SerializedName("autoDownloadThreads")
