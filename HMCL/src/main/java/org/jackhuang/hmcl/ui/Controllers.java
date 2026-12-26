@@ -22,6 +22,7 @@ import javafx.util.Duration;
 import org.jackhuang.hmcl.Launcher;
 import org.jackhuang.hmcl.Metadata;
 import xin.yanyuge.launcher.Distribution;
+import xin.yanyuge.launcher.ui.LauncherStyle;
 import org.jackhuang.hmcl.game.GameInstanceID;
 import org.jackhuang.hmcl.game.HMCLGameRepository;
 import org.jackhuang.hmcl.game.LauncherHelper;
@@ -316,6 +317,7 @@ public final class Controllers {
         Lang.thread(JavaManager::initialize, "Search Java", true);
 
         StyleSheets.init(mainScene);
+        LauncherStyle.install(mainScene);
 
         if (!SystemInfo.SYSTEM_ARCH.isX86() && SettingsManager.userState().platformPromptVersionProperty().get() < 1) {
             Runnable continueAction = () -> {

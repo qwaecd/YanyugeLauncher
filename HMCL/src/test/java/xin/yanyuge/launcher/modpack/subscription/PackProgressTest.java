@@ -9,13 +9,16 @@ import org.jackhuang.hmcl.setting.LauncherSettings;
 import org.jackhuang.hmcl.setting.SettingsManager;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.DialogUtils;
+import org.jackhuang.hmcl.ui.construct.TaskDialogPane;
 import org.jackhuang.hmcl.util.TaskManager;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.Objects;
 import java.util.concurrent.*;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -24,6 +27,34 @@ import static org.junit.jupiter.api.Assertions.*;
 @NotNullByDefault
 @EnabledIf("org.jackhuang.hmcl.JavaFXLauncher#isStarted")
 final class PackProgressTest {
+    /// The pack's larger cancel target follows the active appearance without resizing ordinary dialogs.
+    @Test
+    void packStylesFollowAppearance() throws Exception {
+        fx(() -> {
+            var ordinary = new TaskDialogPane(null);
+            var progress = new PackProgress(Task.runAsync(() -> fail("Unexpected submission")).executor());
+            var pack = progress.dialog("Pack test", message -> fail(message));
+            var container = new StackPane(ordinary, pack);
+            var scene = new Scene(container, 800, 500);
+            scene.getStylesheets().addAll("/assets/css/blue.css", "/assets/css/root.css", "/yanyuge/css/launcher.css");
+            container.applyCss();
+            var ordinaryCancel = (ButtonBase) Objects.requireNonNull(ordinary.lookup(".dialog-cancel"));
+            var packCancel = (ButtonBase) Objects.requireNonNull(pack.lookup(".dialog-cancel"));
+            double initial = ordinaryCancel.getMinHeight();
+            assertEquals(initial, packCancel.getMinHeight());
+
+            container.getStyleClass().add("yanyuge-light");
+            container.applyCss();
+            assertTrue(packCancel.getMinHeight() >= 44);
+            assertEquals(initial, ordinaryCancel.getMinHeight());
+
+            container.getStyleClass().remove("yanyuge-light");
+            container.applyCss();
+            assertEquals(initial, packCancel.getMinHeight());
+            return true;
+        });
+    }
+
     /// A click dismisses the modal synchronously. Neither queued work nor the next operation may start early.
     @ParameterizedTest
     @ValueSource(booleans = {false, true})

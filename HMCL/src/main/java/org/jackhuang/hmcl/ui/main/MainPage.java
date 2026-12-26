@@ -52,6 +52,7 @@ import org.jackhuang.hmcl.util.javafx.BindingMapping;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.UnmodifiableView;
 import xin.yanyuge.launcher.modpack.subscription.PackLaunch;
+import xin.yanyuge.launcher.ui.LauncherHome;
 
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -82,7 +83,8 @@ public final class MainPage extends StackPane implements DecoratorPage {
             BindingMapping.of(GameDirectoryManager.selectedRepositoryProperty())
                     .flatMap(HMCLGameRepository::snapshotProperty);
 
-    private TransitionPane announcementPane;
+    /// Present only while this build needs an announcement host.
+    private @Nullable TransitionPane announcementPane;
     private final StackPane updatePane;
     private final JFXButton menuButton;
 
@@ -203,8 +205,8 @@ public final class MainPage extends StackPane implements DecoratorPage {
         }, instance -> instance.getRepository().setSelectedInstance(instance));
 
         StackPane.setAlignment(launchPane, Pos.BOTTOM_RIGHT);
+        JFXButton launchButton = new JFXButton();
         {
-            JFXButton launchButton = new JFXButton();
             launchButton.getStyleClass().add("launch-button");
             launchButton.setDefaultButton(true);
             {
@@ -216,7 +218,8 @@ public final class MainPage extends StackPane implements DecoratorPage {
                 currentLabel.setStyle("-fx-font-size: 12px;");
 
                 FXUtils.onChangeAndOperate(currentGameProperty(), new Consumer<>() {
-                    private Tooltip tooltip;
+                    /// Reflects the action for an unselected repository, even after the initial scan.
+                    private @Nullable Tooltip tooltip;
 
                     @Override
                     public void accept(@Nullable HMCLGameInstance currentGame) {
@@ -225,8 +228,10 @@ public final class MainPage extends StackPane implements DecoratorPage {
                             currentLabel.setText(null);
                             graphic.getChildren().setAll(launchLabel);
                             FXUtils.setOnActionWithCooldown(launchButton, MainPage.this::launchNoGame);
-                            if (tooltip == null)
-                                tooltip = new Tooltip(PackLaunch.title());
+                            if (tooltip == null) {
+                                tooltip = new Tooltip();
+                                tooltip.textProperty().bind(BindingMapping.of(selectedRepositorySnapshot).map(LauncherHome::launchHint));
+                            }
                             FXUtils.installFastTooltip(launchButton, tooltip);
                         } else {
                             launchLabel.setText(i18n("instance.launch"));
@@ -297,7 +302,8 @@ public final class MainPage extends StackPane implements DecoratorPage {
         StackPane.setAlignment(installPack, Pos.BOTTOM_RIGHT);
         StackPane.setMargin(installPack, new Insets(0, 240, 12, 0));
         getChildren().addAll(updatePane, launchPane, installPack);
-
+        new LauncherHome(launchPane, launchButton, menuButton, installPack)
+                .installOn(this, selectedRepositorySnapshot, announcementPane, updatePane);
     }
 
     private void showUpdateDialog(boolean show) {

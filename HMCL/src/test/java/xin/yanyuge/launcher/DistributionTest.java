@@ -41,35 +41,25 @@ class DistributionTest {
         }
     }
 
-    /// Checks that a pre-existing stage icon is replaced and the custom title uses the same artwork.
+    /// Checks that the stage replaces its icons and shares them with the title bar and About page.
     @Test
-    void windowAndTitleIcons() throws Exception {
+    void launcherIcons() throws Exception {
         assumeTrue(JavaFXLauncher.isStarted());
         CompletableFuture.runAsync(() -> {
             Stage stage = new Stage();
             stage.getIcons().add(new WritableImage(1, 1));
             FXUtils.setIcon(stage);
-            assertEquals(10, stage.getIcons().size());
-            for (var image : stage.getIcons()) {
-                int size = (int) image.getWidth();
-                assertEquals(0xffe55024, image.getPixelReader().getArgb(size / 2, size / 4));
-            }
+            assertEquals(LauncherIcon.windowIcons(), stage.getIcons());
+
             var title = LauncherIcon.titleView();
             assertTrue(stage.getIcons().contains(title.getImage()));
             assertEquals(24, title.getFitWidth());
             assertEquals(24, title.getFitHeight());
-        }, Platform::runLater).get(15, TimeUnit.SECONDS);
-    }
 
-    /// Checks the background and brand color of the generated About image.
-    @Test
-    void logo() throws Exception {
-        assumeTrue(JavaFXLauncher.isStarted());
-        var result = CompletableFuture.supplyAsync(LauncherIcon::load, Platform::runLater);
-        var image = result.get(15, TimeUnit.SECONDS);
-        assertEquals(128, image.getWidth(), 1);
-        assertEquals(128, image.getHeight(), 1);
-        assertEquals(0, image.getPixelReader().getArgb(0, 0) >>> 24);
-        assertEquals(0xffe55024, image.getPixelReader().getArgb(64, 25));
+            var about = LauncherIcon.load();
+            assertTrue(stage.getIcons().contains(about));
+            assertEquals(128, about.getWidth());
+            assertEquals(128, about.getHeight());
+        }, Platform::runLater).get(15, TimeUnit.SECONDS);
     }
 }

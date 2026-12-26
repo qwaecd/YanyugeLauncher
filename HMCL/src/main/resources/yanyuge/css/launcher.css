@@ -1,0 +1,80 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL */
+
+.yanyuge-light {
+    -yyg-paper: #F8F4EE;
+    -yyg-ink: #1F1C19;
+    -yyg-accent: #E43B21;
+    -yyg-secondary: #51483F;
+    -yyg-muted: #6B6157;
+    -yyg-surface: #FFFFFF;
+    -yyg-input: #FFFDF8;
+    -yyg-input-border: #8F8375;
+    -yyg-option-selected: #F4EDDF;
+    -yyg-disabled-bg: #E9E4DC;
+    -yyg-dialog: #FAF9F5;
+    -yyg-border: #BDB8AE;
+    -yyg-hairline: rgba(40, 35, 30, 0.12);
+    -yyg-link: #A33019;
+    -yyg-action: #B62916;
+    -yyg-danger: #A33019;
+    -yyg-success: #455E3A;
+}
+
+/* HMCL assigns Monet colors on each node. Keep its existing control and state selectors. */
+.yanyuge-light,
+.yanyuge-light * {
+    -monet-primary: -yyg-action;
+    -monet-on-primary: -yyg-surface;
+    -monet-primary-container: -yyg-ink;
+    -monet-on-primary-container: -yyg-surface;
+    -monet-primary-transparent-50: rgba(182, 41, 22, 0.5);
+    -monet-primary-transparent-80: rgba(182, 41, 22, 0.8);
+    -monet-secondary-container: -yyg-option-selected;
+    -monet-on-secondary-container: -yyg-ink;
+    -monet-secondary-container-transparent-50: rgba(244, 237, 223, 0.5);
+    -monet-secondary-container-transparent-80: rgba(244, 237, 223, 0.8);
+    -monet-surface: -yyg-dialog;
+    -monet-on-surface: -yyg-ink;
+    -monet-surface-tint: -yyg-muted;
+    -monet-surface-transparent-50: rgba(248, 244, 238, 0.5);
+    -monet-surface-transparent-80: rgba(248, 244, 238, 0.8);
+    -monet-surface-container-low: -yyg-input;
+    -monet-surface-container-low-transparent-80: rgba(255, 253, 248, 0.8);
+    -monet-surface-container: -yyg-paper;
+    -monet-surface-container-high: -yyg-option-selected;
+    -monet-surface-container-highest: -yyg-disabled-bg;
+    -monet-surface-variant: -yyg-disabled-bg;
+    -monet-on-surface-variant: -yyg-secondary;
+    -monet-outline: -yyg-input-border;
+    -monet-outline-variant: -yyg-border;
+    -monet-error: -yyg-danger;
+}
+
+/* Paint the clipped frame only. The outer root also contains transparent window margins. */
+.yanyuge-light .jfx-decorator,
+.yanyuge-light .jfx-tool-bar.background {
+    -fx-background-color: -yyg-paper;
+    -title-fill: -yyg-ink;
+}
+
+.yanyuge-light .hyperlink {
+    -fx-text-fill: -yyg-link;
+}
+
+.yanyuge-light .jfx-switch {
+    -jfx-switch-primary: -yyg-accent;
+}
+
+/* The home sidebar keeps its original navigation items and density. */
+.yanyuge-light RootPage > .gray-background {
+    -fx-background-color: -yyg-hairline, -yyg-dialog;
+    -fx-background-insets: 0, 0 1 0 0;
+}
+
+.yanyuge-light RootPage .class-title Text {
+    -fx-fill: -yyg-muted;
+}
+
+.yanyuge-light RootPage .class-title > VBox {
+    -fx-border-color: -yyg-hairline;
+}

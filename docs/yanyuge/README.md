@@ -4,6 +4,7 @@
 
 | 任务 | 先读 | 完成后维护 |
 | --- | --- | --- |
+| 界面、主题与品牌资源 | [启动器设计适配规范](ui-design.md)、[架构](architecture.md) | 适配边界、[上游修改清单](upstream-changes.md)、[变更记录](../../CHANGELOG.md) |
 | 服务器整合包 | [分阶段计划与交接](server-pack/README.md) | 阶段进度、协议及验收记录 |
 | 整合包生产部署 | [上线准备与回退](server-pack/deployment.md) | 公开订阅地址、验收证据、发布记录 |
 | 整合包发布工具 | [CLI 设计与决策索引](server-pack/publisher-cli.md) | [实施进度](server-pack/publisher/implementation-plan.md)、命令、输入输出与互操作测试 |

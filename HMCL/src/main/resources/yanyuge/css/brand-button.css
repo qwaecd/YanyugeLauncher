@@ -1,0 +1,60 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL */
+
+/* Two overlapping fills leave opposite 5px cuts without clipping the hit target. */
+.yyg-brand-button {
+    -fx-background-color: -yyg-ink, -yyg-ink;
+    -fx-background-insets: 0 0 5 5, 5 5 0 0;
+}
+
+.yyg-brand-button > .focus-ring {
+    -fx-fill: transparent;
+    -fx-stroke: -yyg-accent;
+    -fx-stroke-type: outside;
+    -fx-stroke-width: 3;
+}
+
+.yyg-brand-button > .accent {
+    -fx-fill: -yyg-accent;
+}
+
+.yyg-brand-button > .pixel {
+    -fx-fill: -yyg-ink;
+}
+
+.yyg-brand-button > .jfx-button {
+    -fx-background-color: transparent;
+    -fx-background-radius: 0;
+    -fx-background-insets: 0;
+    -fx-border-width: 0;
+    -fx-padding: 0 12;
+    -fx-max-width: infinity;
+    -fx-max-height: infinity;
+    -fx-opacity: 1;
+}
+
+.yyg-brand-button > .jfx-button,
+.yyg-brand-button > .jfx-button .label {
+    -fx-text-fill: -yyg-surface;
+    -fx-font-size: 16px;
+    -fx-font-weight: 600;
+}
+
+.yyg-brand-button .jfx-rippler {
+    -fx-opacity: 0;
+    -jfx-rippler-disabled: true;
+}
+
+.yyg-brand-button:inactive {
+    -fx-background-color: -yyg-disabled-bg, -yyg-disabled-bg;
+}
+
+.yyg-brand-button:inactive > .pixel,
+.yyg-brand-button:inactive > .accent {
+    -fx-fill: -yyg-border;
+}
+
+.yyg-brand-button:inactive > .jfx-button,
+.yyg-brand-button:inactive > .jfx-button .label {
+    -fx-text-fill: -yyg-muted;
+    -fx-opacity: 1;
+}

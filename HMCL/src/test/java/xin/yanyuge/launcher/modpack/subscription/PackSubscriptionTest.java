@@ -6,6 +6,7 @@ import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import javafx.application.Platform;
+import javafx.css.PseudoClass;
 import javafx.scene.Scene;
 import javafx.scene.control.ButtonBase;
 import javafx.scene.control.Label;
@@ -311,13 +312,22 @@ class PackSubscriptionTest {
             var key = (TextField) editor.lookup("#pack-key");
             var verify = (ButtonBase) editor.lookup("#pack-verify");
             var result = (Label) editor.lookup("#pack-result");
+            var invalid = PseudoClass.getPseudoClass("pack-invalid");
+            verify.fire();
+            assertTrue(url.getPseudoClassStates().contains(invalid));
+            assertFalse(key.getPseudoClassStates().contains(invalid));
             url.setText(directory.toString());
             key.setText("invalid");
             ((ButtonBase) editor.lookup("#pack-save")).fire();
             assertNull(settings.developmentPacksProperty().get());
             assertFalse(result.getText().isBlank());
+            assertFalse(url.getPseudoClassStates().contains(invalid));
+            assertTrue(key.getPseudoClassStates().contains(invalid));
+            assertTrue(result.getPseudoClassStates().contains(invalid));
             key.setText(encoded(signer));
             assertTrue(result.getText().isEmpty());
+            assertFalse(key.getPseudoClassStates().contains(invalid));
+            assertFalse(result.getPseudoClassStates().contains(invalid));
             result.textProperty().addListener((observable, old, value) -> {
                 if (!verify.isDisabled())
                     completed.complete(value);

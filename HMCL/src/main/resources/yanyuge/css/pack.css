@@ -1,0 +1,98 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL */
+
+/* Only the server pack's own task dialog and development editor load this sheet. */
+.yanyuge-light .yanyuge-pack-task {
+    -fx-background-color: -yyg-dialog;
+    -fx-background-radius: 10;
+}
+
+.yanyuge-light .yanyuge-pack-task .jfx-progress-bar {
+    -fx-pref-height: 8;
+}
+
+.yanyuge-light .yanyuge-pack-task .jfx-progress-bar > .track {
+    -fx-background-color: -yyg-disabled-bg;
+    -fx-background-radius: 0;
+}
+
+.yanyuge-light .yanyuge-pack-task .jfx-progress-bar > .bar {
+    -fx-arc-width: 0;
+    -fx-arc-height: 0;
+    -fx-fill: -yyg-ink;
+}
+
+.yanyuge-light .yanyuge-pack-settings .pack-target {
+    -fx-border-color: -yyg-accent;
+    -fx-border-width: 0 0 0 3;
+    -fx-padding: 0 0 0 10;
+    -fx-text-fill: -yyg-ink;
+    -fx-font-size: 14px;
+}
+
+.yanyuge-light .yanyuge-pack-settings .jfx-text-field {
+    -fx-background-color: -yyg-input;
+    -fx-background-radius: 5;
+    -fx-font-weight: normal;
+    -fx-font-size: 14px;
+    -fx-text-fill: -yyg-ink;
+    -fx-prompt-text-fill: -yyg-muted;
+    -jfx-focus-color: -yyg-ink;
+    -jfx-unfocus-color: -yyg-input-border;
+}
+
+.yanyuge-light .yanyuge-pack-settings #pack-result {
+    -fx-text-fill: -yyg-secondary;
+    -fx-font-size: 14px;
+}
+
+.yanyuge-light .yanyuge-pack-settings .jfx-text-field:pack-invalid {
+    -jfx-focus-color: -yyg-danger;
+    -jfx-unfocus-color: -yyg-danger;
+}
+
+.yanyuge-light .yanyuge-pack-settings #pack-result:pack-invalid {
+    -fx-text-fill: -yyg-danger;
+}
+
+.yanyuge-light .yanyuge-pack-task .dialog-cancel,
+.yanyuge-light .yanyuge-pack-settings .jfx-button {
+    -fx-min-height: 44;
+    -fx-padding: 8 16;
+    -fx-background-radius: 5;
+    -fx-font-size: 14px;
+    -fx-text-fill: -yyg-ink;
+    -fx-border-color: -yyg-border;
+    -fx-border-width: 1;
+    -fx-border-radius: 5;
+}
+
+.yanyuge-light .yanyuge-pack-task .dialog-cancel:hover,
+.yanyuge-light .yanyuge-pack-settings .jfx-button-border:hover {
+    -fx-border-color: -yyg-action;
+    -fx-text-fill: -yyg-action;
+}
+
+.yanyuge-light .yanyuge-pack-settings .jfx-button-raised {
+    -fx-border-color: transparent;
+    -fx-background-color: -yyg-ink;
+    -fx-text-fill: -yyg-surface;
+}
+
+.yanyuge-light .yanyuge-pack-settings .jfx-button-raised:hover {
+    -fx-background-color: -yyg-action;
+}
+
+.yanyuge-light .yanyuge-pack-task .dialog-cancel:focused,
+.yanyuge-light .yanyuge-pack-settings .jfx-button:focused {
+    -fx-border-color: -yyg-accent;
+    -fx-border-width: 2;
+    -fx-border-insets: -1;
+}
+
+.yanyuge-light .yanyuge-pack-task .dialog-cancel:disabled,
+.yanyuge-light .yanyuge-pack-settings .jfx-button:disabled {
+    -fx-background-color: -yyg-disabled-bg;
+    -fx-border-color: transparent;
+    -fx-text-fill: -yyg-muted;
+    -fx-opacity: 1;
+}

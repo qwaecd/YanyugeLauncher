@@ -24,12 +24,14 @@ import org.jackhuang.hmcl.util.StringUtils;
 import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jackhuang.hmcl.util.platform.Bits;
 import org.jackhuang.hmcl.util.platform.NativePlatform;
+import org.jackhuang.hmcl.util.platform.NativeUtils;
 import org.jackhuang.hmcl.util.platform.OperatingSystem;
 import org.jackhuang.hmcl.util.platform.SystemInfo;
 import org.jackhuang.hmcl.util.platform.hardware.PhysicalMemoryStatus;
 import org.jackhuang.hmcl.util.versioning.VersionNumber;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
+import xin.yanyuge.launcher.WindowsTrash;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -125,6 +127,14 @@ public final class HMCLGameRepository extends DefaultGameRepository {
             Thread.currentThread().interrupt();
             throw new IOException("Interrupted while waiting for pending instance writes", e);
         }
+    }
+
+    /// Suppresses Explorer's progress dialog while retaining HMCL's trash fallback.
+    @Override
+    protected boolean moveToTrash(Path directory) {
+        if (SystemInfo.CURRENT_OS == OperatingSystem.WINDOWS && NativeUtils.USE_JNA)
+            return WindowsTrash.moveToTrash(directory, super::moveToTrash);
+        return super.moveToTrash(directory);
     }
 
     /// Returns the persistent game directory for this repository.

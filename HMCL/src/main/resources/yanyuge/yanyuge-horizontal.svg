@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 436 100" fill="#1F1C19" fill-rule="evenodd" role="img">
+  <title>烟雨阁 · G2 模板槽口 · 横版组合</title>
+  <g>
+    <path fill-rule="evenodd" d="M4 22L22 4H96V33H70V67H96V78L78 96H4Z M22 23H41V34H33V66H41V77H22Z M50 23H61V77H50Z"/>
+    <path fill-rule="evenodd" d="M77 40.5H96V59.5H77Z" fill="#E43B21"/>
+  </g>
+  <g transform="translate(120,0)">
+    <g fill-rule="evenodd">
+      <path fill-rule="evenodd" d="M1 10L12 16V48L1 42Z M29 15L39 9V42L29 48Z M14 2H27V52L39 65V85L21 68L1 99V76L14 53Z M43 2H100V76H81V98H43Z M57 16V84H71V67H86V16Z M66 21H77V32H83V43H77L83 51V63L72 52L60 69V51L66 43H60V32H66Z"/>
+      <path fill-rule="evenodd" transform="translate(108,0)" d="M0 2H99V17H58V26H96V98H72V84H80V41H58V98H42V41H20V98H-21V82H4V26H42V17H0Z M25 47H37V60H25Z M25 66H37V79H25Z M63 47H75V60H63Z M63 66H75V79H63Z"/>
+      <g transform="translate(216,0)">
+        <path fill-rule="evenodd" d="M1 25H17V98H1Z M28 2H98V98H79V84H82V17H28Z M34 21H50L47 25H77V37L62 47L78 52V64L50 55L21 64V52L38 47L31 42L21 47V34Z M40 35L51 41L61 35Z M22 67H76V97H22Z M36 78V86H62V78Z"/>
+        <path fill-rule="evenodd" fill="#E43B21" d="M1 2H21V17H1Z"/>
+      </g>
+    </g>
+  </g>
+</svg>

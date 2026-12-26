@@ -1,0 +1,73 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL */
+
+.yanyuge-light .yyg-home {
+    -fx-background-color: -yyg-paper;
+}
+
+.yyg-home .yyg-header,
+.yyg-home .yyg-actions,
+.yyg-home .yyg-instance {
+    -fx-alignment: center-left;
+}
+
+.yyg-home .yyg-actions {
+    -fx-min-height: 64;
+    -fx-spacing: 16;
+    -fx-padding: 0 10 8 0;
+}
+
+.yyg-home .yyg-caption {
+    -fx-font-size: 14px;
+    -fx-text-fill: -yyg-muted;
+}
+
+.yyg-home .yyg-detail {
+    -fx-font-size: 18px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -yyg-ink;
+}
+
+.yyg-home .yyg-install,
+.yyg-home .yyg-actions > .menu-button {
+    -fx-background-color: transparent;
+    -fx-border-color: -yyg-border;
+    -fx-border-radius: 5;
+    -fx-background-radius: 5;
+    -fx-padding: 0 14;
+    -fx-graphic-text-gap: 8;
+    -fx-font-size: 14px;
+    -fx-text-fill: -yyg-ink;
+    -fx-min-height: 44;
+    -fx-cursor: hand;
+}
+
+.yyg-home .yyg-actions > .menu-button {
+    -fx-padding: 0;
+    -fx-min-width: 44;
+}
+
+.yyg-home .yyg-install .svg,
+.yyg-home .yyg-actions > .menu-button .svg {
+    -fx-fill: -yyg-ink;
+}
+
+.yyg-home .yyg-install:hover,
+.yyg-home .yyg-actions > .menu-button:hover {
+    -fx-background-color: -yyg-option-selected;
+    -fx-border-color: -yyg-muted;
+}
+
+.yyg-home .yyg-install:focused,
+.yyg-home .yyg-actions > .menu-button:focused {
+    -fx-border-color: -yyg-accent;
+    -fx-border-width: 2;
+    -fx-border-insets: -1;
+}
+
+.yyg-home .announcement {
+    -fx-background-color: -yyg-input;
+    -fx-border-color: -yyg-hairline;
+    -fx-border-radius: 5;
+    -fx-background-radius: 5;
+    -fx-effect: null;
+}

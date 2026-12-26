@@ -2,7 +2,17 @@
 
 编辑 [distribution.properties](distribution.properties) 管理程序名、仓库、应用标识及开发版本。
 同步 HMCL 时将 upstreamCommit 与[基准清单](../docs/yanyuge/upstream-changes.md)一并更新。
-应用图标来自[原始 SVG](../HMCL/src/main/resources/yanyuge/yanyuge-mark.svg)。[图标工具](tools/windows-branding/README.md)在打包前替换 Windows 外壳图标。
+应用图标的[原始 SVG](../HMCL/src/main/resources/yanyuge/yanyuge-mark.svg)复制自 `yanyuge-web/public/brand/black/yanyuge-mark.svg`。
+[图标工具](tools/windows-branding/README.md)在打包前替换 Windows 外壳图标。源文件未注明单独许可，对外分发前按[合规清单](../docs/yanyuge/licensing.md)核对授权。
+
+首页使用同一官网仓库的三个本地资源，随包放在 [yanyuge](../HMCL/src/main/resources/yanyuge/) 下，无需访问官网。
+原文件未标注单独的分发许可，发行前一并核对。
+
+| 启动器资源 | 官网来源 | 处理 |
+| --- | --- | --- |
+| `yanyuge-horizontal.svg` | `public/brand/black/yanyuge-horizontal.svg` | 为兼容 JavaFX SVG 解码器，显式写出位移的第二个参数 0，并在路径上声明原有的奇偶填充规则。保留原图形、配色与比例 |
+| `lake.webp` | `public/scenery/8.webp` | 原文件，展示时按窗口大小居中裁切 |
+| `curious-fox.svg` | `src/ui/EmptyState.tsx` 中的 `CuriousFox` | 从 JSX 提取 SVG，使用官网朱砂红替代 CSS 变量，保留原路径 |
 
 ## 开发与 CI
 
@@ -13,8 +23,8 @@
 .\gradlew.bat :HMCL:makeExecutables
 ```
 
-在 `HMCL/build/libs` 查找 JAR、EXE、SH 及校验文件。默认版本为 `0.1.0-dev.<短提交>`，
-CI 使用 `0.1.0-ci.<短提交>`。工作区改动不会改变提交号。两者都不签名，不自动升级。
+在 `HMCL/build/libs` 查找 JAR、EXE、SH 及校验文件。默认版本为 `0.2.0-dev.<短提交>`，
+CI 使用 `0.2.0-ci.<短提交>`。工作区改动不会改变提交号。两者都不签名，不自动升级。
 保留上游微软、离线、外置账号入口。微软登录需自有 `MICROSOFT_AUTH_ID`。
 该 ID 与 `CURSEFORGE_API_KEY` 会打包到客户端，使用前确认分发权限。
 

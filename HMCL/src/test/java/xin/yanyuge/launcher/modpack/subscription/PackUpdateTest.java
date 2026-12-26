@@ -440,6 +440,9 @@ class PackUpdateTest {
         assertNotNull(access.label(core));
         assertNotEquals(access.label(core), access.label(extra));
         assertNull(access.label(custom));
+        assertNotNull(access.toggleLockReason(core));
+        assertNull(access.toggleLockReason(extra));
+        assertNull(access.toggleLockReason(custom));
         assertEquals(selection, access.eligible(selection, Action.ENABLE));
         assertEquals(List.of(extra, custom), access.eligible(selection, Action.DISABLE));
         assertEquals(List.of(custom), access.eligible(selection, Action.REMOVE_OR_REPLACE));
@@ -466,13 +469,16 @@ class PackUpdateTest {
         var core = scanned("core.jar.disabled");
         var access = PackModAccess.load(instance, List.of(core), trust);
         assertTrue(access.allows(core, Action.ENABLE));
+        assertNull(access.toggleLockReason(core));
         core.setActive(true);
         assertFalse(access.allows(core, Action.DISABLE));
+        assertNotNull(access.toggleLockReason(core));
         assertTrue(Files.exists(file));
         instance.getModManager().refresh();
         var refreshed = scanned("core.jar");
         assertNotSame(core, refreshed);
         assertFalse(access.allows(refreshed, Action.ENABLE));
+        assertNotEquals(access.toggleLockReason(core), access.toggleLockReason(refreshed));
     }
 
     /// A normal UI toggle survives the full offline update and the next HMCL scan.
@@ -529,6 +535,7 @@ class PackUpdateTest {
         var row = scanned("player.jar");
         var access = PackModAccess.load(instance, List.of(row));
         assertNull(access.label(row));
+        assertNull(access.toggleLockReason(row));
         assertTrue(access.canWrite(file));
         for (var action : Action.values())
             assertTrue(access.allows(row, action));
@@ -557,6 +564,7 @@ class PackUpdateTest {
         Files.writeString(instance.getModpackConfigurationFile(), "{\"type\":\"YanyugeServer\",\"manifest\":{} }");
         var access = PackModAccess.load(instance, List.of(row), trust);
         assertNotNull(access.label(row));
+        assertEquals(access.notice(), access.toggleLockReason(row));
         assertFalse(access.canWrite(file));
         for (var action : Action.values())
             assertFalse(access.allows(row, action));

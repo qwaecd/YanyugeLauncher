@@ -88,6 +88,8 @@ final class PackProgress extends TaskListener {
             dialog.runInBackground();
             notify.accept(text("已请求取消，正在后台清理…", "Cancellation requested. Cleaning up in the background…"));
         });
+        pane.getStyleClass().add("yanyuge-pack-task");
+        pane.getStylesheets().add("/yanyuge/css/pack.css");
         pane.setTitle(title);
         pane.setExecutor(executor);
         return pane;

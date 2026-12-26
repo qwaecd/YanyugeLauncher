@@ -2,6 +2,7 @@
 package xin.yanyuge.launcher.modpack.subscription;
 
 import com.jfoenix.controls.JFXTextField;
+import javafx.css.PseudoClass;
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
 import javafx.scene.layout.FlowPane;
@@ -28,6 +29,9 @@ import static xin.yanyuge.launcher.Distribution.text;
 /// Development-only editor. Drafts and verification results never enter the workspace automatically.
 @NotNullByDefault
 public final class PackSettingsPane extends VBox {
+    /// Identifies the rejected input and its explanation until the draft changes.
+    private static final PseudoClass INVALID = PseudoClass.getPseudoClass("pack-invalid");
+
     /// The current workspace, also used by the two home-page installation actions.
     private final LauncherSettings settings;
 
@@ -49,6 +53,9 @@ public final class PackSettingsPane extends VBox {
         if (!Distribution.DEVELOPMENT)
             throw new IllegalStateException("Custom pack subscriptions disabled");
         this.settings = settings;
+        getStyleClass().add("yanyuge-pack-settings");
+        getStylesheets().add("/yanyuge/css/pack.css");
+        current.getStyleClass().add("pack-target");
         current.setWrapText(true);
         result.setWrapText(true);
         result.setId("pack-result");
@@ -98,8 +105,8 @@ public final class PackSettingsPane extends VBox {
                 save(draft);
         });
         reset.setOnAction(event -> save(null));
-        address.textProperty().addListener(observable -> result.setText(""));
-        key.textProperty().addListener(observable -> result.setText(""));
+        address.textProperty().addListener(observable -> clearResult());
+        key.textProperty().addListener(observable -> clearResult());
         display(saved().custom());
         if (settings.developmentPacksProperty().getRawJson() != null)
             current.setText(text("订阅配置无法读取，请重新设置或恢复默认。", "Unreadable subscription. Save a new one or restore defaults."));
@@ -126,23 +133,35 @@ public final class PackSettingsPane extends VBox {
         return Objects.requireNonNullElse(settings.developmentPacksProperty().get(), PackSettings.DEFAULT);
     }
 
+    /// The previous result no longer describes the current draft.
+    private void clearResult() {
+        address.pseudoClassStateChanged(INVALID, false);
+        key.pseudoClassStateChanged(INVALID, false);
+        result.pseudoClassStateChanged(INVALID, false);
+        result.setText("");
+    }
+
     /// Validate both fields before starting a request or changing any setting.
     private @Nullable Subscription input() {
         try {
             return Subscription.parse(address.getText(), key.getText());
         } catch (IllegalArgumentException e) {
+            address.pseudoClassStateChanged(INVALID, true);
             result.setText(text("请填写以 / 结尾的 HTTPS 测试目录，或 http://127.0.0.1:端口/目录/。正式目录不可覆盖。",
                     "Use an HTTPS test directory ending in / or http://127.0.0.1:port/path/. The release directory is reserved."));
         } catch (GeneralSecurityException e) {
+            key.pseudoClassStateChanged(INVALID, true);
             result.setText(text("测试公钥无效。请粘贴 CLI 的 publicKey 或 public-key.pem 内容，切勿输入私钥。",
                     "Invalid Ed25519 key. Paste the CLI publicKey or public-key.pem contents. Never paste a private key."));
         }
+        result.pseudoClassStateChanged(INVALID, true);
         return null;
     }
 
     /// Commit a complete pair or restore the built-in first-install target in one HMCL property change.
     private void save(@Nullable Subscription source) {
         settings.developmentPacksProperty().set(saved().select(source));
+        clearResult();
         display(source);
         result.setText(source == null ? text("已恢复默认订阅。", "Default subscription restored.")
                 : text("已保存测试订阅。安装时会重新验签。", "Test subscription saved. Installation verifies the signature again."));

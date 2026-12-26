@@ -13,3 +13,14 @@
 
 交付前检查 `git status --short`、`git diff --check` 和 `git diff --cached --check`。
 未跟踪文件需另行检查。报告实际运行的命令、结果和未覆盖场景。构建失败时保留可复现步骤并脱敏日志。
+
+## Windows 实例回收
+
+普通整合包安装失败清理、更新回滚和手动删除实例共用 `HMCLGameRepository.moveToTrash`。
+[WindowsTrash](../../HMCL/src/main/java/xin/yanyuge/launcher/WindowsTrash.java) 使用已有 JNA 依赖，
+在 Windows 回收请求中增加 [FOF_SILENT](https://learn.microsoft.com/windows/win32/api/shellapi/ns-shellapi-shfileopstructw)。
+原生接口不可用或禁用时沿用 HMCL 原有处理，仍可能显示系统进度窗。烟雨阁订阅的暂存目录清理不经过回收站。
+
+运行 `.\gradlew.bat :HMCL:test --tests xin.yanyuge.launcher.WindowsTrashTest` 检查调用参数及返回值。
+在 Windows 上用独立临时仓库和大量空文件模拟首装失败、更新中断，确认没有资源管理器进度窗，
+检查回收站内对应的 `_removed` 目录以及回滚后的原实例内容。手动删除仍应先显示启动器的确认框。

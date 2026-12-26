@@ -802,6 +802,10 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
         private final JFXButton revealButton = FXUtils.newToggleButton4(SVG.FOLDER);
         private final JFXButton infoButton = FXUtils.newToggleButton4(SVG.INFO);
         private final JFXSwitch activeSwitch = new JFXSwitch();
+        /// Receives hover events even when the switch itself is disabled.
+        private final StackPane switchArea = new StackPane(activeSwitch);
+        /// Present only while this row's current action is locked.
+        private @Nullable Tooltip switchTooltip;
 
         /// Synchronizes row visuals and switch selection when the observed mod's active state changes.
         private final InvalidationListener activeListener = obs -> {
@@ -813,7 +817,8 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
         private final WeakInvalidationListener weakActiveListener = new WeakInvalidationListener(activeListener);
         private @Nullable ReadOnlyBooleanProperty observedActiveProperty;
 
-        private Tooltip warningTooltip;
+        /// Loader warning for the row, suspended while a locked switch is hovered.
+        private @Nullable Tooltip warningTooltip;
 
         /// Creates a selectable mod row with file actions for the supplied page.
         ModCell(ListView<ModInfoObject> listView, ModListPage page) {
@@ -839,13 +844,18 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
 
             HBox actions = new HBox();
             actions.setAlignment(Pos.CENTER);
-            actions.getChildren().setAll(restoreButton, revealButton, infoButton, activeSwitch);
+            actions.getChildren().setAll(restoreButton, revealButton, infoButton, switchArea);
 
             activeSwitch.setSize(20);
             activeSwitch.setMinSize(30, 30);
             activeSwitch.setPrefSize(30, 30);
             activeSwitch.setMaxSize(30, 30);
-            HBox.setMargin(activeSwitch, new Insets(0, 0, 0, 6));
+            HBox.setMargin(switchArea, new Insets(0, 0, 0, 6));
+            activeSwitch.mouseTransparentProperty().bind(activeSwitch.disabledProperty());
+            FXUtils.onChange(switchArea.hoverProperty(), hovered -> {
+                if (switchTooltip != null)
+                    updateWarningTooltip();
+            });
 
             container.getChildren().setAll(imageContainer, content, actions);
 
@@ -868,6 +878,7 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
             }
 
             if (dataItem == null) {
+                setSwitchHint(null);
                 pseudoClassStateChanged(INACTIVE, false);
                 return;
             }
@@ -959,15 +970,41 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
                 this.warningTooltip = warning.size() == 1
                         ? new Tooltip(warning.get(0))
                         : new Tooltip(String.join("\n", warning));
-                FXUtils.installFastTooltip(this, warningTooltip);
+                updateWarningTooltip();
             }
         }
 
-        /// Updates the row's inactive pseudo-class and switch selection for the given active state.
+        /// JavaFX shares a timer across tooltips. Cancel even an already visible warning on entry.
+        private void updateWarningTooltip() {
+            if (warningTooltip == null)
+                return;
+            Tooltip.uninstall(this, warningTooltip);
+            if (switchTooltip == null || !switchArea.isHover())
+                FXUtils.installFastTooltip(this, warningTooltip);
+        }
+
+        /// Uninstall the previous hint, including any pending hover, before reusing this cell.
+        private void setSwitchHint(@Nullable String reason) {
+            if (switchTooltip != null) {
+                Tooltip.uninstall(switchArea, switchTooltip);
+                switchTooltip = null;
+            }
+            activeSwitch.setAccessibleHelp(reason);
+            if (reason != null) {
+                switchTooltip = new Tooltip(reason);
+                FXUtils.installFastTooltip(switchArea, switchTooltip);
+            }
+            if (switchArea.isHover())
+                updateWarningTooltip();
+        }
+
+        /// Synchronize the switch and its lock explanation after single or bulk changes.
         private void updateActiveState(boolean active) {
             pseudoClassStateChanged(INACTIVE, !active);
             @Nullable ModInfoObject item = getItem();
-            activeSwitch.setDisable(item == null || !page.access.allows(item.getModInfo(), active ? Action.DISABLE : Action.ENABLE));
+            @Nullable String reason = item == null ? null : page.access.toggleLockReason(item.getModInfo());
+            activeSwitch.setDisable(item == null || reason != null);
+            setSwitchHint(reason);
             activeSwitch.setSelected(active);
         }
     }

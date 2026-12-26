@@ -1,6 +1,6 @@
 # Windows 人工发行启动器
 
-在同一 PowerShell 7 窗口按顺序执行。示例版本 `0.1.0` 来自开发基线，正式版本由发行人选定。
+在同一 PowerShell 7 窗口按顺序执行。示例版本 `0.2.0` 来自开发基线，正式版本由发行人选定。
 整合包走[独立发布流程](server-pack/deployment.md)，不使用本页的 RSA 私钥。
 
 ## 1. 确认提交和标签
@@ -11,7 +11,7 @@
 ```powershell
 $ErrorActionPreference = 'Stop'
 if (!$env:JAVA_HOME -or !(Test-Path -LiteralPath "$env:JAVA_HOME/bin/java.exe")) { throw '请将 JAVA_HOME 指向构建用 JDK' }
-$version = '0.1.0'
+$version = '0.2.0'
 $tag = "v$version"
 $dirty = git status --porcelain --untracked-files=normal
 if ($LASTEXITCODE -ne 0 -or $dirty) { throw '请先核对工作区并冻结提交' }

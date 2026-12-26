@@ -112,6 +112,17 @@ public final class PackModAccess {
         };
     }
 
+    /// Explain the current switch restriction without treating a read-only scan as a required mod.
+    public @Nullable String toggleLockReason(LocalModFile file) {
+        if (allows(file, file.isActive() ? Action.DISABLE : Action.ENABLE))
+            return null;
+        if (this == READ_ONLY)
+            return notice();
+        if (!policies.containsKey(file))
+            return text("模组列表已变更，请刷新后重试。", "The mod list has changed. Refresh it and try again.");
+        return text("此模组已被服务器锁定，无法关闭。", "This mod is locked by the server and cannot be disabled.");
+    }
+
     /// Preserve selection order and never mutate a live JavaFX selection during traversal.
     public @Unmodifiable List<LocalModFile> eligible(Collection<LocalModFile> files, Action action) {
         return files.stream().filter(file -> allows(file, action)).toList();
