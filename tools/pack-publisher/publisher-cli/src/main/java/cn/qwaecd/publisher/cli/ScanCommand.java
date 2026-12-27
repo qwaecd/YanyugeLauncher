@@ -45,6 +45,10 @@ final class ScanCommand {
     private final Path work;
     /// 核心扫描参数，不传入任何凭据。
     private final ScanRequest request;
+    /// 私钥引用只解析一次，扫描保护和实际签名、交接使用同一路径。
+    private final @Nullable Path privateKey;
+    /// 按配置顺序保存的可信公钥位置。
+    private final @Unmodifiable List<Path> trustedKeys;
 
     /// 项目目录和配置只在命令内部使用。
     private final Path base;
@@ -88,10 +92,11 @@ final class ScanCommand {
             excluded.add(base.resolve(publish.get("storage_config").getAsString()).normalize());
         @Nullable String key = signing.has("private_key_file") ? field(signing, "private_key_file")
                 : System.getenv(signing.get("private_key_env").getAsString());
-        if (key != null && !key.isBlank())
-            excluded.add(base.resolve(key).normalize());
-        for (String path : list(signing, "trusted_public_keys"))
-            excluded.add(base.resolve(path).normalize());
+        privateKey = key == null || key.isBlank() ? null : base.resolve(key).normalize();
+        if (privateKey != null)
+            excluded.add(privateKey);
+        trustedKeys = list(signing, "trusted_public_keys").stream().map(path -> base.resolve(path).normalize()).toList();
+        excluded.addAll(trustedKeys);
         var rules = new ArrayList<ScanRequest.Rule>();
         for (var element : config.getAsJsonArray("rules")) {
             var rule = element.getAsJsonObject();
@@ -101,6 +106,32 @@ final class ScanCommand {
                 list(input, "exclude"), list(mods, "directories"), mods.get("default_required").getAsBoolean(),
                 Set.copyOf(list(mods, "optional")), Set.copyOf(list(mods, "required")), rules,
                 list(config.getAsJsonObject("sources"), "force_local"), excluded);
+    }
+
+    /// 项目交接复用构建时的路径保护与文件规则，不查询平台或加载缓存。
+    ScanRequest request() {
+        return request;
+    }
+
+    /// 签名及交接需要已经配置的私钥路径，单纯扫描无需提供。
+    Path privateKey() throws java.security.InvalidKeyException {
+        if (privateKey == null)
+            throw new java.security.InvalidKeyException();
+        return privateKey;
+    }
+
+    /// 交接保留全部可信公钥，以便后续校验历史版本。
+    @Unmodifiable List<Path> trustedKeys() {
+        return trustedKeys;
+    }
+
+    /// 限制外部更新说明的大小与来源，交接时也不能通过它复制签名文件或配置。
+    String changelogFile() throws IOException {
+        Path file = base.resolve(config.getAsJsonObject("pack").get("changelog_file").getAsString()).normalize();
+        if (request.protectedPaths().contains(file) || !ScanPaths.check(file).isRegularFile()
+                || Files.size(file) > 4 * 1024 * 1024)
+            throw new IOException();
+        return Files.readString(file);
     }
 
     /// 只创建已经核对父目录的单级工作目录。
@@ -178,30 +209,16 @@ final class ScanCommand {
             throws IOException, GeneralSecurityException {
         JsonObject pack = config.getAsJsonObject("pack");
         JsonObject game = config.getAsJsonObject("game");
-        JsonObject signing = config.getAsJsonObject("signing");
         String name = config.getAsJsonObject("publish").get("target").getAsString();
         String url = config.getAsJsonObject("targets").getAsJsonObject(name).get("public_url").getAsString();
         Path output = base.resolve(config.getAsJsonObject("output").get("directory").getAsString()).resolve(name).normalize();
-        @Nullable String key = signing.has("private_key_file") ? field(signing, "private_key_file")
-                : System.getenv(signing.get("private_key_env").getAsString());
-        if (key == null || key.isBlank())
-            throw new java.security.InvalidKeyException();
-        @Nullable String change = field(pack, "changelog");
-        if (pack.has("changelog_file")) {
-            Path file = base.resolve(pack.get("changelog_file").getAsString()).normalize();
-            // 主配置和共享存储配置可含 COS 凭据，不能通过更新说明绕过扫描保护。
-            if (request.protectedPaths().contains(file) || !ScanPaths.check(file).isRegularFile()
-                    || Files.size(file) > 4 * 1024 * 1024)
-                throw new IOException();
-            change = Files.readString(file);
-        }
+        @Nullable String change = pack.has("changelog_file") ? changelogFile() : field(pack, "changelog");
         var revision = pack.get("revision");
         var job = new BuildRequest(request.root(), work, output, url,
                 pack.get("id").getAsString(), pack.get("name").getAsString(), pack.get("version").getAsString(),
                 revision.getAsString().equals("auto") ? 0 : revision.getAsLong(), change,
                 game.get("minecraft").getAsString(), game.get("loader").getAsString(), game.get("loader_version").getAsString(),
-                base.resolve(key).normalize(), list(signing, "trusted_public_keys").stream()
-                        .map(path -> base.resolve(path).normalize()).toList(), scan);
+                privateKey(), trustedKeys, scan);
         var result = SnapshotBuilder.build(job, sources, flags.contains("--allow-unchanged"));
         data.addProperty("unchanged", result.unchanged());
         data.addProperty("reusedObjects", result.reusedObjects());

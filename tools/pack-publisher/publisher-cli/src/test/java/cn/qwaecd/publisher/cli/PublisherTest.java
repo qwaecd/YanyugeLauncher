@@ -776,56 +776,181 @@ class PublisherTest {
         assertFalse(Files.exists(dir.resolve(".publisher")));
     }
 
-    /// 验证发行 JAR 的口令长度边界，使用导入的私钥签名并由原公钥验签。
+    /// 发行 JAR 在两个独立目录中交接，保留可编辑输入、更新说明和发布序号，生产数据不参与测试。
     @Test
-    void keyTransfer() throws Exception {
-        Path source = dir.resolve("sender");
-        String fingerprint = invoke(0, "keygen", "--output", source.toString()).getAsJsonObject("data").get("fingerprint").getAsString();
-        // 前缀避免短随机口令偶然命中输出中的十六进制公钥指纹。
-        String password = "#" + java.util.UUID.randomUUID().toString().substring(0, 3);
-        String tooShort = password.substring(0, 3);
-        var rejected = transfer(2, tooShort, "export", "--input", "sender", "--output", "bundle.zip", "--password-env", "TEST_ARCHIVE_PASSWORD");
-        assertEquals("KEY_PASSWORD_INVALID", rejected.getAsJsonArray("errors").get(0).getAsJsonObject().get("code").getAsString());
-        assertFalse(Files.exists(dir.resolve("bundle.zip")));
-        var sent = transfer(0, password, "export", "--input", "sender", "--output", "bundle.zip", "--password-env", "TEST_ARCHIVE_PASSWORD");
-        assertEquals(fingerprint, sent.getAsJsonObject("data").get("fingerprint").getAsString());
-        transfer(2, tooShort, "import", "--input", "bundle.zip", "--output", "keys");
-        var wrong = transfer(6, password, "import", "--input", "bundle.zip", "--output", "keys", "--fingerprint", "0".repeat(64));
-        assertEquals("KEY_FINGERPRINT_MISMATCH", wrong.getAsJsonArray("errors").get(0).getAsJsonObject().get("code").getAsString());
-        transfer(6, java.util.UUID.randomUUID().toString(), "import", "--input", "bundle.zip", "--output", "keys");
-        assertFalse(Files.exists(dir.resolve("keys")));
-        var received = transfer(0, password, "import", "--input", "bundle.zip", "--output", "keys", "--fingerprint", fingerprint);
-        assertEquals(sent.get("data"), received.get("data"));
-        for (String name : List.of("public-key.pem", "private-key.pem"))
-            assertEquals(-1, Files.mismatch(source.resolve(name), dir.resolve("keys").resolve(name)));
-        assertFalse(Files.exists(dir.resolve(".publisher")));
-        Path config = template();
+    void projectHandoff() throws Exception {
+        Path file = template();
         client(dir);
-        Files.writeString(config, Files.readString(config).replace("private_key_env = \"PACK_PRIVATE_KEY_PATH\"",
-                "private_key_file = \"keys/private-key.pem\""));
-        invoke(0, "build", "--config", config.toString(), "--no-external");
-        invoke(0, "inspect", dir.resolve("dist/staging").toString(), "--public-key", source.resolve("public-key.pem").toString(),
+        Path keys = dir.resolve("sender");
+        String fingerprint = invoke(0, "keygen", "--output", keys.toString()).getAsJsonObject("data").get("fingerprint").getAsString();
+        Files.writeString(file, Files.readString(file).replace("private_key_env = \"PACK_PRIVATE_KEY_PATH\"",
+                "private_key_file = 'sender/private-key.pem'").replace("./keys/", "./sender/")
+                .replace("[game]", "changelog_file = '更新说明.txt'\n[game]"));
+        Files.writeString(dir.resolve("更新说明.txt"), "测试第一版");
+        Files.writeString(dir.resolve("client/config/skip.bak"), "ignored");
+        Files.writeString(Files.createDirectories(dir.resolve("client/config/saves")).resolve("player"), "ignored");
+        invoke(0, "build", "--config", file.toString(), "--no-external");
+        invoke(0, "publish", "--config", file.toString());
+        String password = java.util.UUID.randomUUID().toString();
+        String config = file.getFileName().toString();
+        Path bundle = dir.resolve("team.zip");
+        transfer(dir, 2, password.substring(0, 15), "export", "--config", config, "--output", "team.zip");
+        transfer(dir, 6, password, "export", "--config", config, "--output", "client/config/team.zip");
+        assertFalse(Files.exists(dir.resolve("client/config/team.zip")));
+        assertFalse(Files.exists(bundle));
+        var sent = transfer(dir, 0, password, "export", "--config", config, "--output", "team.zip",
+                "--password-env", "TEST_ARCHIVE_PASSWORD").getAsJsonObject("data");
+        assertEquals(fingerprint, sent.get("fingerprint").getAsString());
+        assertEquals(1, sent.get("revision").getAsLong());
+        assertEquals(2, sent.get("fileCount").getAsInt());
+        assertEquals(64, sent.get("archiveSha256").getAsString().length());
+        transfer(dir, 6, password, "export", "--config", config, "--output", "team.zip");
+
+        Path unpacked = Files.createDirectory(dir.resolve("接手人"));
+        try (var zip = new java.util.zip.ZipFile(bundle.toFile())) {
+            for (String name : List.of("README.md", "pack-publisher.jar", "project.zip")) {
+                try (var input = zip.getInputStream(zip.getEntry(name))) {
+                    Files.copy(input, unpacked.resolve(name));
+                }
+            }
+        }
+        assertTrue(Files.readString(unpacked.resolve("README.md")).contains("handoff import"));
+        Path project = unpacked.resolve("project");
+        transfer(unpacked, 6, java.util.UUID.randomUUID().toString(), "import");
+        var wrong = transfer(unpacked, 6, password, "import", "--fingerprint", "0".repeat(64));
+        assertEquals("HANDOFF_FINGERPRINT_MISMATCH", wrong.getAsJsonArray("errors").get(0).getAsJsonObject().get("code").getAsString());
+        try (var entries = Files.list(unpacked)) {
+            assertEquals(3, entries.count());
+        }
+        var received = transfer(unpacked, 0, password, "import", "--fingerprint", fingerprint).getAsJsonObject("data");
+        sent.remove("archiveSha256");
+        assertEquals(sent, received);
+        transfer(unpacked, 6, password, "import");
+        assertEquals(-1, Files.mismatch(unpacked.resolve("pack-publisher.jar"), project.resolve("pack-publisher.jar")));
+        assertEquals(-1, Files.mismatch(dir.resolve("client/mods/test.jar"), project.resolve("client/mods/test.jar")));
+        assertEquals("测试第一版", Files.readString(project.resolve("changelog.txt")));
+        assertTrue(Files.isDirectory(project.resolve("client/kubejs")));
+        for (String ignored : List.of("client/config/skip.bak", "client/config/saves", "dist", ".publisher/reports",
+                ".publisher/cache", ".publisher/logs", ".publisher/candidates", ".publisher/transactions", "staging"))
+            assertFalse(Files.exists(project.resolve(ignored)), ignored);
+        String migrated = project.resolve("publisher.toml").toString();
+        invoke(0, "config", "validate", "--config", migrated);
+        Files.writeString(project.resolve("client/config/中文/test.toml"), "example = 2");
+        var built = invoke(0, "build", "--config", migrated, "--no-external").getAsJsonObject("data");
+        assertEquals(2, built.get("revision").getAsInt());
+        invoke(0, "inspect", project.resolve("dist/staging").toString(), "--public-key", keys.resolve("public-key.pem").toString(),
                 "--public-url", "https://packs.example.com/main/");
+        invoke(0, "verify", "--config", migrated);
+        invoke(0, "publish", "--dry-run", "--config", migrated);
+        invoke(0, "publish", "--config", migrated);
+        assertTrue(Files.isRegularFile(project.resolve("staging/main/manifest.json")));
+        assertNotEquals(-1, Files.mismatch(dir.resolve("staging/main/manifest.json"), project.resolve("staging/main/manifest.json")));
+    }
+
+    /// 扫描、锁及恢复保护同样适用于交接，失败不创建可传递的归档。
+    @Test
+    void blockedHandoff() throws Exception {
+        Path file = template();
+        client(dir);
+        invoke(0, "keygen", "--output", dir.resolve("sender").toString());
+        Files.writeString(file, Files.readString(file).replace("./keys/", "./sender/")
+                .replace("PACK_PRIVATE_KEY_PATH", "TEST_HANDOFF_KEY"));
+        String password = java.util.UUID.randomUUID().toString();
+        String @Unmodifiable [] export = {"export", "--config", file.getFileName().toString(), "--output", "team.zip"};
+        Path work = Files.createDirectory(dir.resolve(".publisher"));
+        try (var channel = FileChannel.open(work.resolve("work.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+             var lock = channel.lock()) {
+            transfer(dir, 12, password, export);
+        }
+        Path sensitive = Files.writeString(dir.resolve("client/config/secret.der"), "synthetic");
+        transfer(dir, 4, password, export);
+        Files.delete(sensitive);
+        Path pending = Files.createDirectories(work.resolve("transactions/unfinished"));
+        transfer(dir, 11, password, export);
+        assertTrue(Files.isDirectory(pending));
+        assertFalse(Files.exists(dir.resolve("team.zip")));
+    }
+
+    /// 用临时环境模拟带令牌的 COS 项目。所选凭据随包交接，未选目标、环境引用和本机路径不随包传递。
+    @Test
+    void cosHandoff() throws Exception {
+        Path file = template();
+        client(dir);
+        invoke(0, "keygen", "--output", dir.resolve("sender").toString());
+        Files.writeString(file, Files.readString(file).replace("./keys/", "./sender/")
+                .replace("PACK_PRIVATE_KEY_PATH", "TEST_HANDOFF_KEY")
+                .replace("[publish]", "[publish]\nstorage_config = 'shared.toml'") + """
+
+                [targets.production]
+                storage = "remote"
+                prefix = "group/"
+                public_url = "https://packs.example.com/group/"
+                """);
+        Files.writeString(dir.resolve("shared.toml"), """
+                [storage.remote]
+                type = "cos"
+                region = "ap-shanghai"
+                bucket = "example-1234567890"
+                [storage.remote.credentials]
+                secret_id_env = "TEST_COS_ID"
+                secret_key_env = "TEST_COS_KEY"
+                session_token_env = "TEST_COS_TOKEN"
+                [storage.unused]
+                type = "cos"
+                region = "ap-shanghai"
+                bucket = "unused-1234567890"
+                [storage.unused.credentials]
+                secret_id = "unused"
+                secret_key = "PRIVATE_SENTINEL_UNUSED"
+                """);
+        String password = java.util.UUID.randomUUID().toString();
+        String config = file.getFileName().toString();
+        Path shared = dir.resolve("shared.toml");
+        String text = Files.readString(shared);
+        Files.writeString(shared, text.replace("TEST_COS_TOKEN", "UNSET_TOKEN_" + System.nanoTime()));
+        transfer(dir, 9, password, "export", "--config", config, "--target", "production", "--output", "team.zip");
+        assertFalse(Files.exists(dir.resolve("team.zip")));
+        Files.writeString(shared, text);
+        transfer(dir, 0, password, "export", "--config", config, "--target", "production", "--output", "team.zip");
+        transfer(dir, 0, password, "import", "--input", "team.zip", "--output", "next");
+        Path project = dir.resolve("next");
+        Path migrated = project.resolve("publisher.toml");
+        String main = Files.readString(migrated);
+        String storage = Files.readString(project.resolve("secrets/storage.toml"));
+        assertFalse(main.contains("PRIVATE_SENTINEL") || main.contains("staging") || main.contains("TEST_HANDOFF_KEY"));
+        assertFalse(storage.contains("TEST_COS_") || storage.contains("unused") || storage.contains("PRIVATE_SENTINEL_UNUSED"));
+        for (String key : List.of("ID", "KEY", "TOKEN"))
+            assertTrue(storage.contains("PRIVATE_SENTINEL_" + key));
+        invoke(0, "config", "show", "--config", migrated.toString());
+        invoke(0, "build", "--config", migrated.toString(), "--no-external");
+        invoke(0, "verify", "--config", migrated.toString());
     }
 
     /// 独立进程只从临时环境读取随机口令，成功和失败的调试输出都不得包含秘密。
-    private JsonObject transfer(int exit, String password, String @Unmodifiable ... args) throws Exception {
+    private JsonObject transfer(Path cwd, int exit, String password, String @Unmodifiable ... args) throws Exception {
+        Path bundled = cwd.resolve("pack-publisher.jar");
         var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-jar", System.getProperty("publisher.jar"), "key", "--debug", "--json"));
+                "-jar", Files.exists(bundled) ? bundled.toString() : System.getProperty("publisher.jar"), "handoff", "--debug", "--json"));
         command.addAll(List.of(args));
-        var builder = new ProcessBuilder(command).directory(dir.toFile());
-        builder.environment().put(args[0].equals("export") ? "TEST_ARCHIVE_PASSWORD" : "PACK_KEY_ARCHIVE_PASSWORD", password);
+        var builder = new ProcessBuilder(command).directory(cwd.toFile());
+        builder.environment().put(command.contains("--password-env") ? "TEST_ARCHIVE_PASSWORD" : "PACK_HANDOFF_PASSWORD", password);
+        if (args[0].equals("export")) {
+            builder.environment().put("TEST_HANDOFF_KEY", "sender/private-key.pem");
+            for (String key : List.of("ID", "KEY", "TOKEN"))
+                builder.environment().put("TEST_COS_" + key, "PRIVATE_SENTINEL_" + key);
+        }
         Process child = builder.start();
         try {
-            assertTrue(child.waitFor(15, TimeUnit.SECONDS));
+            assertTrue(child.waitFor(30, TimeUnit.SECONDS));
             String out = new String(child.getInputStream().readAllBytes(), UTF_8);
             String err = new String(child.getErrorStream().readAllBytes(), UTF_8);
             assertFalse((out + err).contains(password));
             assertFalse((out + err).contains("PRIVATE KEY"));
+            assertFalse((out + err).contains("PRIVATE_SENTINEL"));
             assertFalse((out + err).contains(Files.readAllLines(dir.resolve("sender/private-key.pem")).get(1)));
             assertEquals(exit, child.exitValue(), err);
             var result = JsonParser.parseString(out).getAsJsonObject();
-            assertEquals("key " + args[0], result.get("command").getAsString());
+            assertEquals("handoff " + args[0], result.get("command").getAsString());
             assertEquals(exit != 0, result.get("data").isJsonNull());
             return result;
         } finally {
@@ -833,15 +958,18 @@ class PublisherTest {
         }
     }
 
-    /// 非交互时不等待终端输入，也不接收裸口令。
+    /// 旧命令已移除。自动化模式不等待终端输入，也不接收裸口令。
     @Test
-    void keyArguments() {
-        invoke(2, "key");
-        invoke(2, "key", "export", "--input", "keys", "--output", "x.zip", "--password", "PRIVATE_SENTINEL");
-        invoke(2, "key", "export", "--input", "keys", "--output", "x.zip", "--prompt");
-        invoke(2, "key", "import", "--input", "x.zip", "--output", "keys", "--fingerprint", "invalid");
-        invoke(2, "key", "import", "--input", "x.zip", "--output", "keys", "--password-env", "MISSING_" + System.nanoTime());
-        assertTrue(invoke(0, "docs", "commands/key").toString().contains("--fingerprint"));
+    void handoffArguments() {
+        invoke(2, "key", "export", "--input", "keys", "--output", "x.zip");
+        invoke(2, "key", "import", "--input", "x.zip", "--output", "keys");
+        invoke(2, "handoff");
+        invoke(2, "handoff", "export", "--output", "x.zip", "--password", "PRIVATE_SENTINEL");
+        invoke(2, "handoff", "export", "--output", "x.zip", "--prompt");
+        invoke(2, "handoff", "import", "--fingerprint", "invalid");
+        invoke(2, "handoff", "import", "--password-env", "MISSING_" + System.nanoTime());
+        invoke(2, "docs", "commands/key");
+        assertTrue(invoke(0, "docs", "commands/handoff").toString().contains("--fingerprint"));
     }
 
     /// 按终端字符集回读实际字节，覆盖无参数帮助、内置文档和独立的错误流。

@@ -31,7 +31,7 @@ import static java.nio.file.StandardOpenOption.WRITE;
 /// Ed25519 密钥文件和 v1 原始字节签名。只向调用方返回公开标识。
 @NotNullByDefault
 public final class PackKeys {
-    /// 单个密钥文件的原始字节上限，目录读取与归档读取共用。
+    /// 单个密钥文件的原始字节上限。
     static final int MAX_KEY_BYTES = 16384;
 
     /// 不持有密钥状态。
@@ -78,8 +78,8 @@ public final class PackKeys {
         }
     }
 
-    /// 限制私钥访问权限后才写入内容。已有文件或链接一律不打开。
-    private static void writeNew(Path file, byte @Unmodifiable [] data, boolean secret) throws IOException {
+    /// 限制敏感文件访问权限后才写入内容。已有文件或链接一律不打开。
+    static void writeNew(Path file, byte @Unmodifiable [] data, boolean secret) throws IOException {
         boolean posix = secret && Files.getFileStore(file.toAbsolutePath().getParent()).supportsFileAttributeView("posix");
         FileAttribute<?> @Unmodifiable [] attrs = posix
                 ? new FileAttribute<?>[]{PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))}
@@ -154,25 +154,30 @@ public final class PackKeys {
         }
     }
 
-    /// 用独立于清单协议的消息试签并验签，拒绝错配的 Ed25519 密钥。
-    static Identity checkPair(byte @Unmodifiable [] secret, byte @Unmodifiable [] pub) throws GeneralSecurityException {
-        var factory = KeyFactory.getInstance("Ed25519");
-        var key = factory.generatePublic(new X509EncodedKeySpec(decode(pub, "PUBLIC")));
-        byte[] der = decode(secret, "PRIVATE");
+    /// 从指定的 PEM 或 DER 文件读取 Ed25519 私钥，清空临时解码缓冲。
+    static PrivateKey privateKey(Path path) throws GeneralSecurityException {
+        byte[] der = read(path, "PRIVATE");
         try {
-            var engine = Signature.getInstance("Ed25519");
-            byte @Unmodifiable [] message = "Yanyuge-KeyPair/v1".getBytes(US_ASCII);
-            engine.initSign(factory.generatePrivate(new PKCS8EncodedKeySpec(der)));
-            engine.update(message);
-            byte @Unmodifiable [] signature = engine.sign();
-            engine.initVerify(key);
-            engine.update(message);
-            if (!engine.verify(signature))
-                throw new InvalidKeyException();
-            return identity(key);
+            return KeyFactory.getInstance("Ed25519").generatePrivate(new PKCS8EncodedKeySpec(der));
         } finally {
             Arrays.fill(der, (byte) 0);
         }
+    }
+
+    /// 以独立消息试签，返回轮换期间与当前私钥配对的那枚可信公钥标识。
+    static Identity checkPair(PrivateKey secret, List<PublicKey> anchors) throws GeneralSecurityException {
+        var engine = Signature.getInstance("Ed25519");
+        byte @Unmodifiable [] message = "Yanyuge-KeyPair/v1".getBytes(US_ASCII);
+        engine.initSign(secret);
+        engine.update(message);
+        byte @Unmodifiable [] signature = engine.sign();
+        for (var key : anchors) {
+            engine.initVerify(key);
+            engine.update(message);
+            if (engine.verify(signature))
+                return identity(key);
+        }
+        throw new InvalidKeyException();
     }
 
     /// 导入外部信任锚点。任一文件无效时拒绝继续。
@@ -188,15 +193,10 @@ public final class PackKeys {
 
     /// 从 PKCS#8 签名，并清空解码后的私钥缓冲。
     static byte @Unmodifiable [] sign(Path key, String url, byte @Unmodifiable [] raw) throws GeneralSecurityException {
-        byte[] der = read(key, "PRIVATE");
-        try {
-            var engine = Signature.getInstance("Ed25519");
-            engine.initSign(KeyFactory.getInstance("Ed25519").generatePrivate(new PKCS8EncodedKeySpec(der)));
-            update(engine, url, raw);
-            return engine.sign();
-        } finally {
-            Arrays.fill(der, (byte) 0);
-        }
+        var engine = Signature.getInstance("Ed25519");
+        engine.initSign(privateKey(key));
+        update(engine, url, raw);
+        return engine.sign();
     }
 
     /// 仅信任显式配置的公钥，拒绝非 64 字节签名。

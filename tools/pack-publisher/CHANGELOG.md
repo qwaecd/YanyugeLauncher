@@ -2,6 +2,8 @@
 
 ## 0.2.0（未发布）
 
+- 用 [`handoff export` 和 `handoff import`](README.md#交接发布项目) 取代 `key export` 和 `key import`，不再导入旧密钥包。新交接包附带可执行 JAR 和使用说明，加密保存单个目标的项目配置、扫描输入、签名密钥、实际存储凭据和订阅历史。保留 `keygen`。
+
 - 同一订阅支持 NeoForge、Forge、Fabric 升降级。包 ID、Minecraft 版本和加载器类型保持固定，换版须使用更高发布序号。`diff` 显示新旧加载器版本及 `game.loader.version` 变更。
 
 ## 0.1.0（未发布）

@@ -44,12 +44,28 @@ P5 在工作锁内先检查未完成事务，按完整 URL 读取并复验历史
 - `trusted_public_keys` 显式列出一个或多个外部可信公钥，兼容客户端 SPKI 编码。`build` 必须签名并用可信公钥复验，不匹配失败。`verify`、`publish` 无需私钥，不信任随包自报的公钥。轮换先让客户端兼信新旧钥，旧快照仍需复验。无独立未签名构建或重签命令。
 - 签名输入为 ASCII `YanyugeServer/v1`、LF、完整订阅目录原始 ASCII、LF、清单原始字节，直接签名，无预哈希。保留尾斜杠和显式端口。签名是原始 64 字节。遵守[目录语法](../security.md)，正式环境仅 HTTPS。显式 `development = true` 才允许协议规定的 `http://127.0.0.1:端口/路径/`。开发仍须验签，无跳过 TLS 校验选项。
 
-## 签名密钥交接
+## 交接发布项目
 
-`key export`、`key import` 仅供受权签名人本地交接，见[命令示例](../../../../tools/pack-publisher/README.md#交接已有签名密钥)或 `docs commands/key`。均不读取发布配置，不联网，不自动更改信任或分发密钥。发布、验签和上传无需交出私钥。
+`handoff export` 和 `handoff import` 仅用于在受保护的签名环境之间交接完整发布权限，不再提供旧版单独的密钥导入导出命令。保留 `keygen` 用于新项目。只验签或上传已有候选时无需私钥。见[操作示例](../../../../tools/pack-publisher/README.md#交接发布项目)、[命令契约](commands.md)及随包 `docs commands/handoff`。
 
-- 两种固定名称分别为 `public.der`、`private.der` 和 `public-key.pem`、`private-key.pem`。原始字节保留，单文件上限 16 KiB，归档上限 64 KiB。导出和导入均以独立测试消息检查 Ed25519 配对。
-- ZIP 注释为 `Yanyuge-Pack-Keys/v1`，公钥在前、私钥在后。两个条目都要求 AES-256 加密。逐项校验中央目录、本地头、内容大小和完整性，不解压任意路径。扫描器在摘要缓存前识别该归档标记，重命名仍会触发脱敏阻塞。篡改或重新打包后的内容不保证能被识别。
-- `--prompt` 显式启用隐藏输入，导出时确认两次，不可配合 `--json` 或 `--password-env`。非交互从 `PACK_KEY_ARCHIVE_PASSWORD` 或 `--password-env <变量名>` 取值。导入和导出口令至少 4 个字符，不能全为空白。避免在聊天、参数或配置中传递秘密。归档、口令分开交接。
-- 建议导入时始终用 `--fingerprint` 传入独立核实的 SPKI SHA-256 十六进制指纹。指纹不符时在写入前失败。导入和 `keygen` 写入明文私钥，POSIX 文件权限为 `0600`，Windows 设置仅文件所有者可访问的 ACL。请预先保护目录。已有密钥或归档均不覆盖。
-- 成功的 `data` 仅含 `fingerprint`、`publicKeyFile` 和 `privateKeyFile`。参数或口令输入错误退出 2，归档、文件、密钥或指纹校验失败退出 6。修改传输口令不撤销已复制的私钥。
+### 导出内容
+
+导出选定一个目标，在工作锁内检查未完成事务、签名密钥、输入和历史。外层 ZIP 含可执行的 `pack-publisher.jar`、`README.md` 和加密的 `project.zip`。后者用一个 AES-256 加密条目保护以下项目内容，使用 `handoff import` 恢复。
+
+| 项目路径 | 恢复内容 |
+| --- | --- |
+| `publisher.toml` | 仅保留所选目标和关联连接，输入和构建输出改为 `./client`、`./dist`。保留原订阅地址、游戏组件、版本及扫描和来源规则。若引用更新说明文件，复制为 `changelog.txt` |
+| `client/` | 按扫描规则选出的可编辑文件，含平台匹配的 Mod 原件和配置要求的目录。导出前复核授权和敏感信息。排除旧产物、缓存、日志和报告 |
+| `secrets/private.der`、`secrets/public-0.der` 等 | 与可信公钥之一配对的 Ed25519 私钥和配置中的可信公钥。按项目相对路径引用，接手时无需设置原私钥路径变量 |
+| `secrets/storage.toml` | 仅所选连接。COS 凭据按[配置来源](storage.md#cos-凭据来源)取实际值，临时令牌过期后手动更新。CurseForge API Key 不随包交接。`local` 根目录改为项目下 `staging/`，不复制站点 |
+| `.publisher/history/` | 仅所选完整订阅地址的历史清单、签名和发布记录。`STORED` 和 `PUBLISHED` 都占用序号。新本地站点保留序号和比较基线，不沿用原目标已写入站点的标记 |
+
+[归档实现](../../../../tools/pack-publisher/publisher-core/src/main/java/cn/qwaecd/publisher/core/HandoffArchive.java)使用 `Yanyuge-Pack-Handoff/v1` 标记内外两层 ZIP。`project.bin` 是内层唯一加密条目，依次保存格式标记、文件数及每个文件的项目相对路径、长度和原始字节。导入检查允许的相对路径和重复文件，读取到条目末尾完成认证后再复核配置、密钥和历史。直接导入外层 ZIP 时只取 `project.zip`，不执行其中的 JAR。
+
+交接数据含元数据最多 100,000 个文件，原始文件总量上限 64 GiB，单份非输入文件上限 4 MiB。[已验证的历史材料](../../../../tools/pack-publisher/publisher-core/src/main/java/cn/qwaecd/publisher/core/HandoffMaterial.java)合计上限 128 MiB。超限时停止，不截断历史或跳过文件。
+
+### 接收与复核
+
+1. 由密码管理器生成长随机口令。归档与口令分开传递。接收人从独立可信渠道取得并核对完整 ZIP 的 SHA-256 后才能解压及运行随包 JAR。可用 `--fingerprint` 额外校验签名公钥 SPKI DER 的 SHA-256 十六进制指纹。交接不改变启动器信任。
+2. 导入只创建新项目。私钥和存储配置以明文落盘，POSIX 文件权限为 `0600`，Windows 设置仅文件所有者可访问的 ACL。请预先保护目录。交接包和导入项目均不得进入仓库、玩家整合包、同步盘或公开存储。撤销 COS 凭据、删除 ZIP 或修改口令均不能撤销已恢复的私钥。
+3. 交接仅反映导出时的本地状态，不联网、不自动签发新清单或上传。接手前确认单发布者和最新序号。缺少历史或原负责人又发布新版时，先核对最新记录，再构建、比较和预演。若有未完成事务，先在原工作目录[恢复](publishing.md)。

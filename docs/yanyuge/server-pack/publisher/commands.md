@@ -14,7 +14,7 @@ P5 已实现 `build --allow-unchanged`、`verify [--remote]` 和 `diff`。两个
 
 P6–P8 支持 `inspect <目录> [--public-key <文件> --public-url <目录地址>]`，两项验签参数必须同时出现或同时省略。publish、status 与 verify 共用目标和输出覆盖参数，要求本地候选及可信公钥。status 成功表示查询完成，需单独检查 storageState、publicState、pendingTransaction。publish --dry-run 只读，正式发布返回 STORED 或 PUBLISHED。退出 10 时保留 data 和 publicPending。
 
-以下是 MVP 的 `java -jar pack-publisher-0.2.0.jar <命令>` 接口。无参数显示中文帮助，支持根及子命令 `--help`、根 `--version`。不弹窗，默认不读控制台输入，参数缺失或歧义明确失败。每项外部写入须由对应命令显式触发。
+以下是 `java -jar pack-publisher-0.2.0.jar <命令>` 接口。无参数显示中文帮助，支持根及子命令 `--help`、根 `--version`。不弹窗，仅项目交接可提示输入口令。参数缺失或歧义明确失败。每项外部写入须由对应命令显式触发。
 
 | 命令 | 行为与边界 |
 |---|---|
@@ -29,11 +29,13 @@ P6–P8 支持 `inspect <目录> [--public-key <文件> --public-url <目录地�
 | `publish` | 仅发布已有产物或恢复同一事务。`--target` 选目标，`--dry-run` 只读预演 |
 | `status` | 只读检查目标、版本差异、可访问性和未完成事务 |
 | `keygen --output <目录>` | 显式生成独立签名密钥，见[密钥要求](manifest-signing.md) |
-| `key export --input <目录> --output <文件.zip>` | 验证已有密钥配对并新建加密 ZIP，只包含两个密钥文件 |
-| `key import --input <文件.zip> --output <目录> [--fingerprint <SHA-256>]` | 核验后恢复原始文件，拒绝覆盖。详见[交接约定](manifest-signing.md#签名密钥交接) |
+| `handoff export [--target <目标>] --output <文件.zip>` | 读取项目并导出一个目标，省略目标时使用 `publish.target`。接受 `--config`，输出文件必须不存在 |
+| `handoff import [--input <文件.zip>] [--output <新目录>] [--fingerprint <SHA-256>]` | 默认从 `project.zip` 恢复到 `./project`，也可直接读取完整交接包。拒绝覆盖目录。可选核对签名公钥指纹。见[交接约定](manifest-signing.md#交接发布项目) |
 | `docs` | 离线查看内置中文文档，不要求配置或网络 |
 
-`key export` 和 `key import` 默认从 `PACK_KEY_ARCHIVE_PASSWORD` 读取口令，`--password-env <变量名>` 可指定其他变量。人工交接可显式选用 `--prompt`，此时不接受 `--json` 和 `--password-env`。两条命令均不读取项目配置或写入发布目标。
+两条交接命令均离线运行。显式 `--password-env <变量名>` 指定口令来源，`--prompt` 强制隐藏输入，与 `--json` 和 `--password-env` 互斥。两项均省略时优先读取 `PACK_HANDOFF_PASSWORD`，未设置且处于非 JSON 交互终端时才提示输入。口令至少 16 个字符，不能全为空白。
+
+交接成功的 `data` 含 `target`、签名公钥 `fingerprint`、本机历史最高已用序号 `revision`（无历史为 0）和候选输入数 `fileCount`。导出另返回完整 ZIP 的 `archiveSha256`。参数或口令输入错误退出 2，配置错误 3，扫描失败 4，交接校验或文件读写失败 6，版本冲突 7，COS 凭据缺失 9，未完成事务 11，工作目录占用 12。
 
 ## 网络参数与诊断
 

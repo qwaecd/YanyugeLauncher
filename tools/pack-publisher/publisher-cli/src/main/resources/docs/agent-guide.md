@@ -2,6 +2,8 @@
 
 在项目目录内用 Java 17 运行发行 JAR，以下省略 java -jar pack-publisher-0.2.0.jar。每步检查退出码、success、warnings 和 errors，失败时停止依赖该结果的后续操作。文档不授予联网、签名、部署或生产操作权限。
 
+交接项目会复制签名私钥和所选 COS 连接的实际凭据。仅在获准交接这些权限时查阅 docs commands/handoff 并执行。使用独立可信渠道核对完整 ZIP 的 SHA-256 后才能运行随包 JAR。用密钥管理器注入口令，不要求用户在聊天中提供。导入后进入新项目目录，将以下 staging 换成实际目标名。
+
 1. 先执行 --version、config validate --json，按需用 config show --json 核对目标。配置缺失时仅在获准创建项目后运行 init。不要在命令行、聊天、报告中传递密钥。
 2. scan --offline --json 写入工作报告。联网匹配须已有授权。查看 data.report、阻塞项、可选 ID、未知 JAR、回退及分发许可。修复后重扫，必要时用 --strict。
 3. 确认输入、序号、订阅目录和签名授权。build --target staging --no-external --json 创建候选并复验，全部自托管须有分发权。需平台匹配时去掉 --no-external。NO_CHANGES 复用原件。检查 verified、revision 和报告。

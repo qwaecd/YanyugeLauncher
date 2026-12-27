@@ -14,6 +14,7 @@ import java.security.PublicKey;
 import java.security.SignatureException;
 import java.time.Instant;
 import java.util.*;
+import java.util.function.BiConsumer;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
@@ -83,6 +84,11 @@ public final class PublicationHistory {
 
     /// 历史状态只用于区分发布阶段，签名、清单摘要及序号必须独立匹配。
     Baseline read() throws IOException, GeneralSecurityException {
+        return read((manifest, receipt) -> {});
+    }
+
+    /// 每次验签后交出本次读取的快照和记录，避免交接时二次打开路径导致字节变化。
+    Baseline read(BiConsumer<SignedManifest, JsonObject> verified) throws IOException, GeneralSecurityException {
         Path root = work.resolve("history").resolve(key);
         if (Files.notExists(root, NOFOLLOW_LINKS))
             return new Baseline(null, null);
@@ -105,6 +111,7 @@ public final class PublicationHistory {
                 if (State.valueOf(receipt.get("state").getAsString()) == State.PUBLISHED
                         && (published == null || signed.revision() > published.revision()))
                     published = signed;
+                verified.accept(signed, receipt);
             }
         } catch (RuntimeException e) {
             throw new SignatureException("INVALID_HISTORY");

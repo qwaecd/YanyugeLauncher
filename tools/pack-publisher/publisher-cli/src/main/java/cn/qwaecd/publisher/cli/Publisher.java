@@ -4,7 +4,7 @@ import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Unmodifiable;
 
-import cn.qwaecd.publisher.core.KeyArchive;
+import cn.qwaecd.publisher.core.HandoffArchive;
 import cn.qwaecd.publisher.core.RemoteFailure;
 import cn.qwaecd.publisher.core.RemoteOptions;
 import com.google.gson.Gson;
@@ -36,7 +36,7 @@ import java.util.StringJoiner;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/// 默认非交互命令入口。只有密钥交接显式指定 --prompt 时读取控制台。
+/// 默认非交互命令入口。项目交接可在独立终端隐藏输入口令。
 @NotNullByDefault
 public final class Publisher {
     /// 业务结果保留失败时的空 data。
@@ -61,7 +61,7 @@ public final class Publisher {
             "index", "quick-start", "config", "filters", "mods", "sources", "signing", "storage/local", "storage/cos",
             "publishing", "recovery", "commands/publish", "commands/status", "commands/inspect",
             "agent-guide", "commands/init", "commands/config", "commands/scan", "commands/build", "commands/keygen",
-            "commands/key", "commands/verify", "commands/diff", "config-schema", "json");
+            "commands/handoff", "commands/verify", "commands/diff", "config-schema", "json");
 
     /// 计时起点。
     private final long start = System.nanoTime();
@@ -119,8 +119,9 @@ public final class Publisher {
         spec.addOption(OptionSpec.builder("--verbose").description("显示操作过程").build());
         spec.addOption(OptionSpec.builder("--debug").description("增加脱敏诊断").build());
         spec.addOption(OptionSpec.builder("--no-color").description("关闭颜色").build());
-        spec.addOption(OptionSpec.builder("--config").type(String.class).paramLabel("<文件>")
-                .description("项目配置，默认 publisher.toml").build());
+        if (!name.equals("import"))
+            spec.addOption(OptionSpec.builder("--config").type(String.class).paramLabel("<文件>")
+                    .description("项目配置，默认 publisher.toml").build());
         return spec;
     }
 
@@ -163,26 +164,29 @@ public final class Publisher {
         keygen.addOption(OptionSpec.builder("--output").type(String.class).required(true)
                 .paramLabel("<目录>").description("密钥输出目录").build());
         root.addSubcommand("keygen", keygen);
-        CommandSpec keyCommand = spec("key", "在本地交接签名密钥对，仅限授权签名人");
+        CommandSpec handoff = spec("handoff", "交接可编辑项目、签名私钥和所选目标的存储凭据，仅限授权发布人");
         for (String action : List.of("export", "import")) {
             boolean exporting = action.equals("export");
-            var leaf = spec(action, exporting ? "将一对密钥导出到新的 AES-256 ZIP" : "校验加密 ZIP 并恢复密钥，不覆盖已有文件");
-            leaf.addOption(OptionSpec.builder("--input").type(String.class).required(true)
-                    .paramLabel(exporting ? "<密钥目录>" : "<密钥包.zip>")
-                    .description(exporting ? "含一对 DER 或 PEM 的目录" : "由 key export 生成的 ZIP").build());
-            leaf.addOption(OptionSpec.builder("--output").type(String.class).required(true)
-                    .paramLabel(exporting ? "<密钥包.zip>" : "<密钥目录>")
-                    .description(exporting ? "新建加密归档" : "恢复到受保护目录，私钥落盘后为明文").build());
-            leaf.addOption(OptionSpec.builder("--prompt").description("在终端隐藏输入至少 "
-                    + KeyArchive.MIN_PASSWORD_LENGTH + " 个字符的口令，不能与 --json 共用").build());
-            leaf.addOption(OptionSpec.builder("--password-env").type(String.class).paramLabel("<变量名>")
-                    .description("口令环境变量名，默认 PACK_KEY_ARCHIVE_PASSWORD，与 --prompt 互斥").build());
-            if (!exporting)
+            var leaf = spec(action, exporting ? "加密导出项目、签名私钥和所选连接的实际凭据，仅交给授权发布人" : "验证交接包并恢复到新目录");
+            if (exporting) {
+                leaf.addOption(OptionSpec.builder("--target").type(String.class).paramLabel("<目标>")
+                        .description("选择发布目标，默认使用 publish.target").build());
+            } else {
+                leaf.addOption(OptionSpec.builder("--input").type(String.class).paramLabel("<交接包>")
+                        .description("完整交接包或解压后的 project.zip，默认 project.zip").build());
                 leaf.addOption(OptionSpec.builder("--fingerprint").type(String.class).paramLabel("<SHA-256>")
-                        .description("写入前核对独立渠道收到的公钥指纹（64 位十六进制）").build());
-            keyCommand.addSubcommand(action, leaf);
+                        .description("核对独立渠道取得的 64 位十六进制签名公钥指纹").build());
+            }
+            leaf.addOption(OptionSpec.builder("--output").type(String.class).required(exporting)
+                    .paramLabel(exporting ? "<新文件.zip>" : "<新目录>")
+                    .description(exporting ? "创建交接包，不覆盖已有文件" : "默认 project，私钥和存储凭据将以明文恢复").build());
+            leaf.addOption(OptionSpec.builder("--prompt").description("强制在终端隐藏输入至少 "
+                    + HandoffArchive.MIN_PASSWORD_LENGTH + " 个字符的口令，与 --json、--password-env 互斥").build());
+            leaf.addOption(OptionSpec.builder("--password-env").type(String.class).paramLabel("<变量名>")
+                    .description("口令变量名，默认 PACK_HANDOFF_PASSWORD，未设置时在交互终端提示").build());
+            handoff.addSubcommand(action, leaf);
         }
-        root.addSubcommand("key", keyCommand);
+        root.addSubcommand("handoff", handoff);
         CommandSpec build = spec("build", "生成签名快照并从磁盘复验，不发布");
         OPTIONS.forEach((option, key) -> build.addOption(OptionSpec.builder(option).type(String.class)
                 .paramLabel("<值>").description("临时覆盖 " + key).build()));
@@ -284,10 +288,10 @@ public final class Publisher {
             }
             if (cli.getParseResult().hasMatchedOption("--version"))
                 return invalid();
-            if (command.equals("key"))
+            if (command.equals("handoff"))
                 return invalid();
-            if (command.equals("key export") || command.equals("key import"))
-                return transferKey(flags);
+            if (command.equals("handoff export") || command.equals("handoff import"))
+                return handoff(flags);
             if (command.equals("keygen")) {
                 try {
                     return success(cn.qwaecd.publisher.core.PackKeys.generate(
@@ -526,26 +530,25 @@ public final class Publisher {
         return success(text.toString().stripTrailing());
     }
 
-    /// 密钥交接不加载项目配置，不接收命令行明文口令，不向诊断转发底层异常。
-    private int transferKey(Map<String, String> flags) {
-        boolean exporting = command.equals("key export");
+    /// 从受控环境或交互终端获取口令，导出时要求重复确认。所有路径都清除口令缓冲区。
+    private int handoff(Map<String, String> flags) {
+        boolean exporting = command.equals("handoff export");
         boolean prompt = flags.containsKey("--prompt");
-        String variable = flags.getOrDefault("--password-env", "PACK_KEY_ARCHIVE_PASSWORD");
+        String variable = flags.getOrDefault("--password-env", "PACK_HANDOFF_PASSWORD");
         @Nullable String expected = flags.get("--fingerprint");
         if (prompt && (json || flags.containsKey("--password-env")) || !variable.matches("[a-zA-Z_][a-zA-Z_0-9]*")
-                || expected != null && !expected.matches("[0-9a-fA-F]{64}"))
+                || expected != null && !expected.matches("[0-9a-fA-F]{64}") || !exporting && flags.containsKey("--config"))
             return invalid();
-        Path input = Path.of(flags.get("--input")).toAbsolutePath().normalize();
-        Path output = Path.of(flags.get("--output")).toAbsolutePath().normalize();
+        Path output = Path.of(flags.getOrDefault("--output", "project")).toAbsolutePath().normalize();
         char @Nullable [] password = null;
         char @Nullable [] confirmation = null;
         try {
-            if (prompt) {
-                @Nullable var console = System.console();
-                if (console == null)
-                    return finish(2, "KEY_CONSOLE_REQUIRED", null, List.of("当前没有可用终端，请使用 --password-env 指定环境变量名"));
-                // 提示写入诊断流，控制台只负责关闭回显并读取口令。
-                err.print("密钥包口令（至少 " + KeyArchive.MIN_PASSWORD_LENGTH + " 个字符）：");
+            @Nullable String value = prompt ? null : System.getenv(variable);
+            @Nullable var console = System.console();
+            if (value != null) {
+                password = value.toCharArray();
+            } else if (!json && !flags.containsKey("--password-env") && console != null) {
+                err.print("项目交接口令（至少 " + HandoffArchive.MIN_PASSWORD_LENGTH + " 个字符）：");
                 err.flush();
                 password = console.readPassword();
                 if (exporting && password != null) {
@@ -553,34 +556,69 @@ public final class Publisher {
                     err.flush();
                     confirmation = console.readPassword();
                     if (!Arrays.equals(password, confirmation))
-                        return finish(2, "KEY_PASSWORD_MISMATCH", null, List.of("两次口令不一致"));
+                        return finish(2, "HANDOFF_PASSWORD_MISMATCH", null, List.of("两次口令不一致"));
                 }
-            } else {
-                @Nullable String value = System.getenv(variable);
-                if (value != null)
-                    password = value.toCharArray();
             }
             if (password == null)
-                return finish(2, "KEY_PASSWORD_REQUIRED", null, List.of("请使用 --prompt 或设置密钥包口令环境变量"));
-            return success(exporting ? KeyArchive.exportPair(input, output, password)
-                    : KeyArchive.importPair(input, output, password, expected));
-        } catch (KeyArchive.FingerprintMismatch e) {
-            return finish(6, "KEY_FINGERPRINT_MISMATCH", null, List.of("公钥与预期指纹不一致，已停止导入"));
+                return finish(2, "HANDOFF_PASSWORD_REQUIRED", null, List.of("请在交互终端输入口令或设置交接口令环境变量"));
+            if (!HandoffArchive.validPassword(password))
+                return finish(2, "HANDOFF_PASSWORD_INVALID", null,
+                        List.of("口令至少需要 " + HandoffArchive.MIN_PASSWORD_LENGTH + " 个字符，不能全为空白"));
+            boolean strict = flags.containsKey("--strict");
+            if (!exporting) {
+                Path input = Path.of(flags.getOrDefault("--input", HandoffArchive.PROJECT)).toAbsolutePath().normalize();
+                return handoffResult(HandoffCommand.importProject(input, output, password, expected, strict, warnings));
+            }
+            Path file = Path.of(flags.getOrDefault("--config", "publisher.toml")).toAbsolutePath().normalize();
+            var connections = new Configuration();
+            JsonObject config = connections.load(file, flags.containsKey("--target")
+                    ? Map.of("publish.target", flags.get("--target")) : Map.of(), false);
+            warnings.addAll(connections.warnings);
+            if (strict && !warnings.isEmpty())
+                connections.errors.add("严格模式不允许上述警告");
+            if (!connections.errors.isEmpty())
+                return finish(3, "CONFIG_INVALID", null, connections.errors);
+            var project = new HandoffCommand(file, config);
+            return handoffResult(project.exportProject(output, connections, resource("docs/commands/handoff.md").getBytes(UTF_8),
+                    password, strict, warnings));
+        } catch (HandoffCommand.FingerprintMismatch e) {
+            return finish(6, "HANDOFF_FINGERPRINT_MISMATCH", null, List.of("签名公钥与预期指纹不一致，已停止导入"));
+        } catch (HandoffCommand.ScanFailed e) {
+            return finish(4, "SCAN_FAILED", null, List.of("交接输入校验失败，请在原项目执行 scan --offline --details 排查"));
+        } catch (cn.qwaecd.publisher.core.VersionConflict e) {
+            return conflict(e);
+        } catch (java.nio.channels.OverlappingFileLockException e) {
+            return finish(12, "WORK_LOCKED", null, List.of("工作目录已被占用"));
         } catch (FileAlreadyExistsException e) {
-            return finish(6, "KEY_EXISTS", null, List.of("目标已存在，拒绝覆盖密钥或归档"));
-        } catch (IllegalArgumentException e) {
-            return finish(2, "KEY_PASSWORD_INVALID", null,
-                    List.of("口令至少需要 " + KeyArchive.MIN_PASSWORD_LENGTH + " 个字符，不能全为空白"));
-        } catch (IOException | java.security.GeneralSecurityException | SecurityException | java.io.IOError e) {
+            return finish(6, "HANDOFF_EXISTS", null, List.of("目标已存在，拒绝覆盖文件或目录"));
+        } catch (java.nio.file.AccessDeniedException e) {
+            if ("COS".equals(e.getFile()))
+                return finish(9, "STORAGE_DENIED", null, List.of("请检查所选 COS 连接的凭据环境变量"));
+            return finish(6, "HANDOFF_DENIED", null, List.of("请检查交接文件及目录权限"));
+        } catch (IOException | java.security.GeneralSecurityException | SecurityException | IllegalArgumentException | java.io.IOError e) {
             return exporting
-                    ? finish(6, "KEY_EXPORT_FAILED", null, List.of("请检查目录中是否只有一套配对的 DER 或 PEM 密钥及目标写权限"))
-                    : finish(6, "KEY_IMPORT_FAILED", null, List.of("请检查口令、密钥包格式与完整性及目标目录权限"));
+                    ? finish(6, "HANDOFF_EXPORT_FAILED", null, List.of("检查发行 JAR、签名密钥、发布历史及输出目录隔离和权限"))
+                    : finish(6, "HANDOFF_IMPORT_FAILED", null, List.of("检查口令、归档完整性、配置、发布历史及目标目录权限"));
         } finally {
             if (password != null)
                 Arrays.fill(password, '\0');
             if (confirmation != null)
                 Arrays.fill(confirmation, '\0');
         }
+    }
+
+    /// 交接不回显本机路径。人工操作时提醒复核完整归档及保护解密后的敏感文件。
+    private int handoffResult(JsonObject data) {
+        if (!json) {
+            if (data.has("archiveSha256")) {
+                out.println("交接包已生成，包含签名私钥和所选目标的存储配置。请通过其他可信渠道传递口令和 archiveSha256。");
+            } else {
+                out.println("项目已导入。请保护 secrets 目录中的明文私钥和凭据，在新项目目录执行 java -jar pack-publisher.jar config validate。");
+            }
+            if (data.get("revision").getAsLong() == 0)
+                out.println("本机没有该订阅的发布历史。如已上线，请先核对远端序号。");
+        }
+        return success(data);
     }
 
     /// 不回显未识别的参数及值。

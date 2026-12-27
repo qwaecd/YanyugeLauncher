@@ -2,6 +2,18 @@
 
 [发布工具索引](../publisher-cli.md) · [验收矩阵](testing.md) · [仓库开发验证](../../development.md)
 
+## 项目交接
+
+[`handoff export` 和 `handoff import`](manifest-signing.md#交接发布项目) 取代原有的密钥交接命令。一个 ZIP 提供可执行 JAR、[随包使用说明](../../../../tools/pack-publisher/publisher-cli/src/main/resources/docs/commands/handoff.md)和加密的单目标项目。交接不改变玩家端协议、生产信任或 HMCL 接入点。验证范围见[验收矩阵](testing.md)。
+
+### 项目交接验收记录
+
+Windows 下在独立工程执行 `.\gradlew.bat --offline build check shadowJar --rerun-tasks`，136 项测试全部通过，无跳过。用本次 JAR 运行根工程的 PublisherInteropTest、PackSubscriptionTest、PackManifestParserTest 和 PackDownloadsTest，119 项全部通过，无跳过。`checkstyle` 和 `checkTranslations` 通过，仍有既有 JavaFX 模块警告。
+
+- [发行 JAR 测试](../../../../tools/pack-publisher/publisher-cli/src/test/java/cn/qwaecd/publisher/cli/PublisherTest.java)模拟从本地已发布的序号 1 接手，在新项目修改输入、生成序号 2、用原公钥验签、预演并写入独立本地站点。另用合成 COS 环境变量和临时令牌验证选中连接的导入及凭据脱敏。覆盖工作锁、未完成事务、扫描阻塞、错误指纹、口令和拒绝覆盖。
+- [归档测试](../../../../tools/pack-publisher/publisher-core/src/test/java/cn/qwaecd/publisher/core/HandoffArchiveTest.java)覆盖认证失败、截断、越界、重名、非加密条目与 Windows 文件权限。交互验证使用 JDK 17、PowerShell 和临时密钥，实际完成隐藏输入、导出、`Expand-Archive` 解压外层、随包 JAR 导入、离线构建和本地预演。限制导出和导入进程各使用 64 MiB Java 堆时，16 MiB 合成文件的 SHA-256 在交接前后一致。
+- 未使用生产密钥、真实 COS 或玩家文件，未验证跨操作系统交接及超大 ZIP64 归档。
+
 ## 同订阅加载器换版验收记录
 
 在 Windows 的 `tools/pack-publisher/` 运行 `.\gradlew.bat --offline build check shadowJar --rerun-tasks`，110 项测试全部通过。另用 JDK 17 运行独立 JAR 的 `docs commands/diff --json`，确认加载器差异字段已写入离线文档。
@@ -20,7 +32,7 @@ Windows 下独立 CLI 离线构建通过 99 项测试。使用合成值检查主
 
 使用本次 JAR 的启动器互操作、订阅、清单及下载测试共 106 项通过，无跳过。根工程 checkstyle、checkTranslations 通过。本次未使用真实 COS 凭据或访问远端桶，未验证云端授权和实际上传。
 
-## 签名密钥交接验收记录
+## 旧版签名密钥交接验收记录（命令已移除）
 
 Windows 下使用隔离临时目录和动态生成的测试密钥验证 `key export`、`key import`。覆盖 DER 与 PEM 文件内容保留、错误口令及指纹、拒绝覆盖和异常归档、改名后的扫描阻塞、Windows 私钥 ACL。独立 JAR 从环境变量读取口令，3 个字符时导入和导出均退出 2，4 个字符时可完成交接。随后使用恢复的私钥构建，并以原公钥验签。未使用现网私钥，未向外分发密钥包。
 

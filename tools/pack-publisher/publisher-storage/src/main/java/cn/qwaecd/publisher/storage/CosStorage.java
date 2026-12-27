@@ -34,7 +34,7 @@ public final class CosStorage implements StorageBackend {
     /// 内容缓存时间。
     private final int maxAge;
 
-    /// 同一连接的三项均为环境变量名或均为直接值。延迟到实际打开存储时才解析变量。
+    /// 同一连接的三项均为环境变量名或均为直接值。延迟到打开存储或导出所选项目时才解析变量。
     @NotNullByDefault
     public record Credentials(String secretId, String secretKey, @Nullable String sessionToken, boolean fromEnvironment) {
         /// 空值一律拒绝，直接填写的值不作变量名解析。
@@ -45,12 +45,16 @@ public final class CosStorage implements StorageBackend {
             return result;
         }
 
+        /// 解析当前连接的完整凭据，仅供创建客户端或写入加密交接包，不建立网络连接。
+        public Credentials materialize() throws AccessDeniedException {
+            return new Credentials(value(secretId), value(secretKey), sessionToken == null ? null : value(sessionToken), false);
+        }
+
         /// 根据是否提供令牌选择长期凭据或临时凭据。
         COSCredentials resolve() throws AccessDeniedException {
-            String id = value(secretId);
-            String key = value(secretKey);
-            return sessionToken == null ? new BasicCOSCredentials(id, key)
-                    : new BasicSessionCredentials(id, key, value(sessionToken));
+            Credentials credentials = materialize();
+            return credentials.sessionToken == null ? new BasicCOSCredentials(credentials.secretId, credentials.secretKey)
+                    : new BasicSessionCredentials(credentials.secretId, credentials.secretKey, credentials.sessionToken);
         }
 
         /// 禁止记录默认的字段文本，包含环境变量名也不展示。

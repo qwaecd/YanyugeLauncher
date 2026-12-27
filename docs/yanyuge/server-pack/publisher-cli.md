@@ -8,7 +8,7 @@
 
 [COS 凭据](publisher/storage.md#cos-凭据来源)可直接写在 `publisher.toml` 或 `publish.storage_config` 引用的文件中，也可继续引用环境变量。每个连接独立选择一种方式。
 
-已有签名密钥需要交接时，授权签名人可用 [`key export` 和 `key import`](publisher/manifest-signing.md#签名密钥交接) 离线传递加密密钥包。只负责上传或验签的人员无需私钥。
+获准签名和发布的成员可用 [`handoff export` 和 `handoff import`](publisher/manifest-signing.md#交接发布项目) 离线交接一个目标。交接包附带 CLI 和使用说明，加密保存可编辑的输入、配置、签名密钥、实际存储凭据和订阅历史。只负责上传或验签的人员无需私钥。
 
 公开复验的连接、响应头和文件读取超时可[分项配置](publisher/configuration.md#远程校验时限)。联网命令支持单次 HTTP 代理。失败定位、命令示例及机器可读字段见[网络参数与诊断](publisher/commands.md#网络参数与诊断)。
 

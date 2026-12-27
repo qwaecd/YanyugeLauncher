@@ -54,7 +54,7 @@ secret_key_env = "COS_SECRET_KEY"
 # session_token_env = "COS_SESSION_TOKEN"
 ```
 
-每个连接独立选择一种方式。同一连接内 ID、密钥和可选的临时令牌必须同源，字段缺失或为空时不会从另一组补齐。长期凭据省略令牌字段。`config validate` 只校验配置，`config show` 将凭据值和环境变量名全部显示为 `***`。环境变量在打开 COS 连接时才读取。
+每个连接独立选择一种方式。同一连接内 ID、密钥和可选的临时令牌必须同源，字段缺失或为空时不会从另一组补齐。长期凭据省略令牌字段。`config validate` 只校验配置，`config show` 将凭据值和环境变量名全部显示为 `***`。只有打开 COS 连接或导出该目标的交接包时才读取凭据环境变量。
 
 **直接填写会在磁盘上保存明文凭据。** 请限制文件访问权限，避免将其放入仓库、游戏输入或分发包。目标、前缀和上传参数仍在主配置中，完整示例见 `java -jar $jar docs storage/cos`。
 
@@ -69,30 +69,25 @@ java -jar $jar scan --input ./client --no-external --details
 
 扫描只读输入，在项目的 `.publisher/reports/` 保存完整报告，`.publisher/logs/` 记录每日摘要。输入与工作目录须分离。默认允许查询平台。`--offline` 可复用已有来源缓存，`--no-external` 完全自托管。检查降级的 JAR、排除原因和分发许可。退出码 4 表示扫描阻塞，12 表示工作目录被占用。详见 `docs commands/scan`。
 
-## 交接已有签名密钥
+## 交接发布项目
 
-只负责上传或验签的同事使用已签名产物和独立可信公钥即可。只有获得签名授权的接收方才需要私钥。拿到私钥的人可以为该密钥信任范围内的整合包签名，删除 ZIP 或修改口令无法撤销已恢复的副本。
+仅向获准签名和发布的成员交接。只负责上传或验签的同事使用已签名产物和独立可信公钥即可。
 
-**发送方**在受保护的签名机执行。示例路径请换成实际的本地私有目录。`--prompt` 隐藏输入并要求确认两次。口令至少 4 个字符，不能全为空白。实际交接建议用密码管理器生成长随机口令。
-
-```powershell
-java -jar $jar key export --input D:\Signing\current --output D:\Transfer\pack-keys.zip --prompt
-```
-
-源目录只能有一套密钥，支持 `private.der` 和 `public.der`，或 `private-key.pem` 和 `public-key.pem`。其他文件不打包。两份文件都使用 AES-256 加密，文件名可见。归档与口令分渠道交接，另行确认发送方和公钥指纹。
-
-**接收方**通过独立可信渠道取得 64 位十六进制指纹，再导入。仅接受本工具生成的密钥包。示例按 DER 命名，PEM 请将末行改为 `private-key.pem`。
+在签名机的项目目录中，用可执行发行 JAR 导出一个目标。省略 `--target` 时使用 `publish.target`。将示例改为实际目标和仓库外的私有输出路径。
 
 ```powershell
-$fingerprint = Read-Host '输入独立核实的公钥 SHA-256 指纹'
-java -jar $jar key import --input D:\Transfer\pack-keys.zip --output D:\Signing\received --fingerprint $fingerprint --prompt
-if ($LASTEXITCODE -ne 0) { throw '密钥导入失败' }
-$env:PACK_PRIVATE_KEY_PATH = (Resolve-Path D:\Signing\received\private.der).Path
+java -jar $jar handoff export --target production --output .\team.zip
+if ($LASTEXITCODE -ne 0) { throw '项目导出失败' }
+Get-FileHash -LiteralPath .\team.zip -Algorithm SHA256
 ```
 
-导入前校验两个条目的完整性和密钥配对。`--fingerprint` 可选，省略后只能确认配对，无法确认来源。原始文件名与内容保留，不覆盖已有密钥或 ZIP。**恢复的私钥为明文文件**，请使用受保护目录。密钥和 ZIP 均应远离仓库、整合包输入、发布产物、同步盘和公开存储。导入不会修改 `signing.trusted_public_keys`、启动器信任或订阅地址。
+默认从 `PACK_HANDOFF_PASSWORD` 取口令。没有设置时，交互终端隐藏输入并要求确认两次。口令至少 16 个字符，不能全为空白，建议由密码管理器生成。用 `--prompt` 强制终端输入，或用 `--password-env <变量名>` 指定口令变量。`--prompt` 与 `--json`、`--password-env` 互斥。
 
-无终端时由密钥管理器注入 `PACK_KEY_ARCHIVE_PASSWORD`，也可传 `--password-env <变量名>`。用完清除环境变量。口令值不能作为参数传入。`--prompt` 与 `--json`、`--password-env` 互斥。更多说明见 `java -jar $jar docs commands/key`。
+`team.zip` 内有可直接解压的 `pack-publisher.jar`、使用说明和加密的 `project.zip`。导出会保留符合扫描规则的输入原件、所选目标的配置及订阅历史、整合包私钥和可信公钥。**COS 目标还会导出实际凭据，即使原配置只引用了环境变量。** 导出前确认接收人可以使用这些权限并复核文件分发许可。存在相关未完成事务时，先按 `docs recovery` 恢复。
+
+将完整 ZIP 与口令分开传递。接收人先通过独立可信渠道核对整个 ZIP 的 SHA-256，再解压外层并按[团队上手指南](QUICKSTART.md#接手发布项目)操作。无需源码、Gradle、重新生成密钥或设置私钥路径。具体参数见 `java -jar $jar docs commands/handoff`。
+
+交接不会自动发布。导入的私钥和 COS 凭据是明文文件，请保护整个项目目录。删除 ZIP、修改口令或撤销 COS 凭据都不能收回已有的签名私钥副本。
 
 ## 构建候选
 

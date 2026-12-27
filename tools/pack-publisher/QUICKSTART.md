@@ -1,10 +1,34 @@
 # 整合包发布工具 · 团队上手指南
 
-收到 JAR 后，准备好 **Java 17** 和一个独立的发布工作目录即可，无需源码或 Gradle。下文使用 Windows PowerShell，假设将收到的 JAR 重命名为 `pack-publisher.jar`，放在工作目录中。
+准备好 **Java 17** 和一个受保护的本地工作目录即可，无需源码或 Gradle。下文使用 Windows PowerShell。收到 `team.zip` 的发布人从“接手发布项目”开始，单独收到工具 JAR 的成员从[首次准备](#首次准备)开始。
 
 ## 一、人工操作
 
+### 接手发布项目
+
+仅限获准签名和发布的成员。通过独立可信渠道向发送人确认完整 ZIP 的 SHA-256 和口令。在 `team.zip` 所在目录核验摘要，**不符时不要解压或运行随包程序**。
+
+```powershell
+$expected = Read-Host '输入已核实的完整 ZIP 的 SHA-256'
+if ((Get-FileHash -LiteralPath .\team.zip -Algorithm SHA256).Hash -ne $expected) { throw '交接包摘要不符' }
+```
+
+把外层 ZIP 解压到新的受保护目录，在包含 `pack-publisher.jar`、`README.md` 和 `project.zip` 的目录中运行以下命令，按提示输入口令。保留 `project.zip` 供工具读取。默认输出目录 `project` 必须尚不存在。
+
+```powershell
+java -jar .\pack-publisher.jar handoff import
+if ($LASTEXITCODE -ne 0) { throw '项目导入失败' }
+Set-Location .\project
+java -jar .\pack-publisher.jar config validate
+```
+
+进入新项目后，编辑 `client/` 和 `publisher.toml`，直接转到[日常发布](#日常发布)。无需运行 `init`、`keygen` 或设置私钥路径。项目保留原订阅的本机历史，接手前请确认原负责人没有在导出后再次发布。使用本地存储时，导入后的存储根为项目内的 `staging/`，不含原站点内容。使用 COS 临时凭据时，过期后需要更新。若使用 CurseForge，请另行提供配置引用的 API Key。
+
+**项目内的 `secrets/` 含明文签名私钥和存储配置。** 保护整个项目及交接包，远离仓库、游戏输入、公开存储和同步盘。删除 ZIP 或撤销存储权限无法撤销已复制的签名私钥。导出和更多选项见[项目交接](README.md#交接发布项目)。
+
 ### 首次准备
+
+将收到的可信 JAR 重命名为 `pack-publisher.jar`，放在工作目录中。
 
 在工作目录打开 PowerShell，运行 `java -jar .\pack-publisher.jar --version`。能看到版本号就可以继续。
 
@@ -24,17 +48,6 @@
 直接填写 COS 凭据时，建议把连接放在本机受保护的 `storage.toml`，在主配置的 `[publish]` 下添加 `storage_config = "storage.toml"`。临时凭据填写 `session_token`。选择环境变量方式时对应字段为 `session_token_env`。两种方式不能在同一连接中混用。
 
 签名私钥内容不能写入配置。含明文凭据的文件不要提交或随工具分发。工作目录应与游戏实例分开，同一目标一次只由一人发布。
-
-### 接收已有签名密钥（仅授权签名人）
-
-如果只上传已经签好的产物，跳过此步。若需要在新机器上签名，请原保管人用 `key export` 生成加密 ZIP，通过不同渠道接收文件和口令，另行核对公钥指纹。双方可运行 `java -jar .\pack-publisher.jar docs commands/key` 查看完整步骤。
-
-```powershell
-$fingerprint = Read-Host '输入已独立核实的公钥 SHA-256 指纹'
-java -jar .\pack-publisher.jar key import --input D:\Transfer\pack-keys.zip --output D:\Signing\received --fingerprint $fingerprint --prompt
-```
-
-成功后按返回的 `privateKeyFile` 设置 `PACK_PRIVATE_KEY_PATH`，例如 `$env:PACK_PRIVATE_KEY_PATH = 'D:\Signing\received\private.der'`。恢复出来的私钥是明文，务必限制目录访问。请沿用已核实的可信公钥。归档和私钥都不能放进工作目录、客户端或公开存储。
 
 ### 日常发布
 

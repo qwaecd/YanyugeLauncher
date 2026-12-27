@@ -32,6 +32,7 @@
 
 同一连接内两组字段互斥，包括临时令牌。不能缺项、写空值或用另一组补齐。不同连接可以各自选择来源。
 可以将 [storage.cloud] 及其 credentials 表单独保存在本机 storage.toml，在主配置的 [publish] 下设置 storage_config = "storage.toml"。目标和上传参数仍写在主配置。不要重复声明同名连接。
-直接填写的凭据以明文保存在磁盘。限制文件访问权限，勿提交、共享或打包。config validate 仅检查配置，config show 将凭据值和环境变量名显示为 ***。
+直接填写的凭据以明文保存在磁盘。限制文件访问权限，不要提交或分发原配置。config validate 仅检查配置，config show 将凭据值和环境变量名显示为 ***。
+handoff export 会将所选连接的实际凭据写入加密项目，包括环境变量提供的凭据。仅交给有权使用这些凭据的发布人，详见 docs commands/handoff。
 
 授予指定前缀的读写、查询和必要分块权限。只使用 HTTPS，不建桶、不改 ACL、不刷新 CDN。前缀与玩家访问目录分别配置。超过 5 MiB 分块。auto 复用大小和 SHA-256 元数据均匹配的对象，无摘要时回读。full 始终回读。新写对象完整回读。
