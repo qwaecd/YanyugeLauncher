@@ -1,6 +1,6 @@
 # 快速开始
 
-需要 Java 17，在独立项目目录中运行。下列命令均以 java -jar pack-publisher-0.1.0.jar 为前缀。
+需要 Java 17，在独立项目目录中运行。下列命令均以 java -jar pack-publisher-0.2.0.jar 为前缀。
 
     --version
     init

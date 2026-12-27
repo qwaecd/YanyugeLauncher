@@ -88,7 +88,8 @@ class PackUpdateTest {
     PackUpdateTest(@TempDir Path base) throws Exception {
         root = Files.createDirectories(base.resolve("versions/Test"));
         home = root.resolve(".hmcl/state/yanyuge-pack");
-        Files.writeString(root.resolve("Test.json"), "{\"mainClass\":\"fixture.Main\"}");
+        Files.writeString(root.resolve("Test.json"), """
+                {"mainClass":"fixture.Main","root":true,"patches":[{"id":"game","version":"1.20.1"},{"id":"forge","version":"47"}]}""");
         Files.writeString(root.resolve("edited"), "player");
         Files.writeString(root.resolve("obsolete"), "old");
         Files.writeString(root.resolve("unrelated"), "user");
@@ -117,11 +118,16 @@ class PackUpdateTest {
 
     /// Sign exactly the publication bytes used by recovery.
     private Publication release(int revision, String @Unmodifiable ... files) throws Exception {
+        return pinned(revision, "47", files);
+    }
+
+    /// Sign the component and payload as one snapshot with an independent revision.
+    private Publication pinned(int revision, String version, String @Unmodifiable ... files) throws Exception {
         URI directory = URI.create("https://example.invalid/main/");
-        byte[] bytes = """
+        byte @Unmodifiable [] bytes = """
                 {"schemaVersion":1,"id":"fixture","name":"Pack","version":"v%d","revision":%d,
-                "game":{"minecraft":"1.20.1","loader":{"type":"forge","version":"47"}},"files":[%s]}"""
-                .formatted(revision, revision, String.join(",", files)).getBytes(UTF_8);
+                "game":{"minecraft":"1.20.1","loader":{"type":"forge","version":"%s"}},"files":[%s]}"""
+                .formatted(revision, revision, version, String.join(",", files)).getBytes(UTF_8);
         Signature signature = Signature.getInstance("Ed25519");
         signature.initSign(key.getPrivate());
         signature.update(("YanyugeServer/v1\n" + directory + "\n").getBytes(UTF_8));
@@ -132,6 +138,80 @@ class PackUpdateTest {
     /// Recreate the service with no retained in-memory transaction state.
     private PackUpdate service() {
         return new PackUpdate(instance, trust, () -> false);
+    }
+
+    /// Supply the new patch while retaining the cache containing the file delta.
+    private DefaultDependencyManager components(Publication target) {
+        var provider = PackLoaderTest.manager(instance, target.manifest().game()).getDownloadProvider();
+        return new DefaultDependencyManager(instance.getRepository(), provider, manager.getCacheRepository());
+    }
+
+    /// Restart from the on-disk JSON, even at the instruction immediately after exchanging metadata.
+    @ParameterizedTest
+    @ValueSource(strings = {"loader-staged", "active", "placed", "loader-placed", "verified", "committed"})
+    void loaderRestart(String boundary) throws Exception {
+        String original = Files.readString(instance.getManifestFile());
+        var target = pinned(5, "47.3.0", file("edited", "new"));
+        var update = new PackUpdate(instance, trust, () -> false, (step, index) -> {
+            if (step.equals(boundary))
+                throw new InterruptedUpdate();
+        });
+        assertThrows(InterruptedUpdate.class, () -> update.apply(components(target), update.plan(target)).run());
+        instance.getRepository().refresh();
+        var restarted = instance.getRepository().getInstance(instance.getId());
+        var game = new PackGame();
+        var check = new PackCheck(restarted, manager, () -> trust, game);
+        assertEquals(PackCheck.Result.LAUNCH, check.run(false).run(), check::message);
+        game.release();
+        var admitted = check.instance();
+        assertSame(instance.getRepository().getInstance(instance.getId()), admitted);
+        new PackUpdate(admitted, trust, () -> false).recover();
+        if (boundary.equals("committed")) {
+            clean();
+            assertEquals(target, store.load().orElseThrow());
+            assertEquals("47.3.0", PackLoader.installed(admitted, target.manifest().game()));
+            assertEquals("new", Files.readString(root.resolve("edited")));
+            assertTrue(Files.notExists(root.resolve("obsolete")));
+        } else {
+            unchanged();
+            assertEquals("47", PackLoader.installed(admitted, old.manifest().game()));
+            assertEquals(original, Files.readString(admitted.getManifestFile()));
+        }
+    }
+
+    /// Ordinary cancellation after swapping metadata must restore the original bytes and snapshot immediately.
+    @Test
+    void cancelLoader() throws Exception {
+        var target = pinned(3, "47.2.0", file("edited", "new"));
+        var update = new PackUpdate(instance, trust, () -> false, (step, index) -> {
+            if ("verified".equals(step))
+                throw new CancellationException();
+        });
+        assertThrows(CancellationException.class, () -> update.apply(components(target), update.plan(target)).run());
+        unchanged();
+        var restored = instance.getRepository().getInstance(instance.getId());
+        assertEquals("47", PackLoader.installed(restored, old.manifest().game()));
+    }
+
+    /// A later player edit blocks rollback and must leave the recovery materials untouched.
+    @Test
+    void loaderRecoveryConflict() throws Exception {
+        var target = pinned(2, "47.1.0", file("edited", "new"));
+        var update = new PackUpdate(instance, trust, () -> false, (step, index) -> {
+            if ("loader-placed".equals(step))
+                throw new InterruptedUpdate();
+        });
+        assertThrows(InterruptedUpdate.class, () -> update.apply(components(target), update.plan(target)).run());
+        Path live = instance.getManifestFile();
+        String replaced = Files.readString(live);
+        Files.writeString(live, replaced + " ");
+        var check = new PackCheck(instance, manager, () -> trust, new PackGame());
+        assertEquals(PackCheck.Result.REPAIR, check.run(false).run());
+        assertEquals(replaced + " ", Files.readString(live));
+        assertTrue(Files.isRegularFile(home.resolve("active/old-instance.json")));
+        Files.writeString(live, replaced);
+        service().recover();
+        unchanged();
     }
 
     /// Crash at a named boundary, then return control without running normal rollback.
@@ -273,7 +353,7 @@ class PackUpdateTest {
     void staleOrForgedPlan() throws Exception {
         var update = service();
         var plan = update.plan(next);
-        var forged = new PackPlan(old, next, List.of(new PackPlan.Change("unrelated", null, null, null, false)), plan.next());
+        var forged = new PackPlan(old, next, List.of(new PackPlan.Change("unrelated", null, null, null, false)), plan.next(), plan.loader());
         assertThrows(IOException.class, () -> update.apply(manager, forged).run());
         Files.writeString(root.resolve("edited"), "later");
         assertThrows(IOException.class, () -> update.apply(manager, plan).run());

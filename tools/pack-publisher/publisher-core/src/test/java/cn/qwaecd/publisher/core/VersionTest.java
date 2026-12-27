@@ -8,6 +8,9 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -44,11 +47,17 @@ class VersionTest {
 
     /// 每次重新扫描，避免复用已过时的输入。
     private BuildRequest request(String target, long revision, String version) {
+        return request(target, revision, version, "1.21.1", "neoforge", "21.1.233");
+    }
+
+    /// 使用指定游戏组件，确保仅切换加载器也能独立验证签名、序号和文件差异。
+    private BuildRequest request(String target, long revision, String version,
+                                 String minecraft, String loader, String loaderVersion) {
         Path input = root.resolve("input");
         var scan = PackScanner.scan(new ScanRequest(input, List.of("config"), List.of(), List.of("mods"),
                 true, Set.of(), Set.of(), List.of(), List.of(), Set.of()), ignored -> {});
         return new BuildRequest(input, root.resolve(".publisher"), root.resolve("dist").resolve(target), url,
-                "pack", "Name", version, revision, null, "1.21.1", "neoforge", "21.1.233",
+                "pack", "Name", version, revision, null, minecraft, loader, loaderVersion,
                 root.resolve("keys/private-key.pem"), List.of(root.resolve("keys/public-key.pem")), scan);
     }
 
@@ -191,6 +200,75 @@ class VersionTest {
         var isolated = request("other", 0, "v1");
         assertEquals(1, SnapshotBuilder.build(isolated, Map.of()).revision());
         assertThrows(SignatureException.class, () -> SignedManifest.load(first.output(), keys, url));
+    }
+
+    /// 只换加载器时必须占用新序号。回退也走真实存储校验，并能复验包含多次换版的历史。
+    @ParameterizedTest
+    @CsvSource({"neoforge,21.1.233,21.1.234", "forge,52.0.1,52.0.2", "fabric,0.16.0,0.16.1"})
+    void loaderChanges(String loader, String initial, String upgraded) throws Exception {
+        var site = new Store();
+        var first = request("dev", 2, "v1", "1.21.1", loader, initial);
+        var service = new Publication(first.output(), first.work(), "dev", "local", "site", url, keys, true, true, 1);
+        SnapshotBuilder.build(first, Map.of());
+        service.run(site, checks(first), false, false);
+        for (long revision : List.of(1L, 2L)) {
+            var blocked = request("dev", revision, "v1", "1.21.1", loader, upgraded);
+            assertEquals("REVISION_CONFLICT", assertThrows(VersionConflict.class,
+                    () -> SnapshotBuilder.build(blocked, Map.of())).getMessage());
+        }
+        assertEquals(2, checks(first).verify(false).revision());
+
+        var next = request("dev", 10, "v1", "1.21.1", loader, upgraded);
+        assertEquals(10, SnapshotBuilder.build(next, Map.of()).revision());
+        assertThrows(VersionConflict.class, () -> checks(first));
+        var diff = checks(next).diff(true);
+        assertEquals(List.of("game.loader.version"), diff.metadata());
+        assertEquals(initial, diff.previousLoaderVersion());
+        assertEquals(upgraded, diff.loaderVersion());
+        assertEquals(0, diff.newLocalBytes());
+        assertEquals(0, service.run(site, checks(next), false, false).get("uploadObjects").getAsInt());
+
+        var rollback = request("dev", 0, "v1", "1.21.1", loader, initial);
+        assertEquals(11, SnapshotBuilder.build(rollback, Map.of()).revision());
+        assertEquals(upgraded, checks(rollback).diff(true).previousLoaderVersion());
+        service.run(site, checks(rollback), false, false);
+        assertEquals(initial, MetadataPair.read(site).verified(keys, url).loaderVersion());
+        assertEquals(11, checks(rollback).verify(false).revision());
+        assertTrue(SnapshotBuilder.build(rollback, Map.of()).unchanged());
+    }
+
+    /// 包身份、MC、加载器类型和未知游戏字段原样固定，不能借可换版的加载器放宽。
+    @Test
+    void fixedIdentity() throws Exception {
+        var first = request("dev", 1, "v1");
+        SnapshotBuilder.build(first, Map.of());
+        var original = checks(first).current;
+        var history = new PublicationHistory(first.work(), url, keys);
+        history.record(first.output(), "dev", "local", PublicationHistory.State.PUBLISHED);
+        for (var blocked : List.of(request("dev", 2, "v2", "1.21.2", "neoforge", "21.2.0"),
+                request("dev", 2, "v2", "1.21.1", "fabric", "0.16.1")))
+            assertEquals("IDENTITY_CONFLICT", assertThrows(VersionConflict.class,
+                    () -> SnapshotBuilder.build(blocked, Map.of())).getMessage());
+        var changed = original.json().deepCopy();
+        changed.addProperty("id", "another");
+        assertThrows(VersionConflict.class, () -> original.compatible(changed));
+        var extended = original.json().deepCopy();
+        extended.getAsJsonObject("game").getAsJsonObject("loader").addProperty("unknown", 1);
+        assertThrows(VersionConflict.class, () -> original.compatible(extended));
+        assertEquals(first.loaderVersion(), original.loaderVersion());
+    }
+
+    /// 其余已知加载器继续允许更新文件，但不得切换加载器版本。
+    @ParameterizedTest
+    @ValueSource(strings = {"legacyfabric", "cleanroom", "liteloader", "quilt"})
+    void pinnedLoader(String loader) throws Exception {
+        var first = request("dev", 1, "v1", "1.21.1", loader, "1");
+        SnapshotBuilder.build(first, Map.of());
+        new PublicationHistory(first.work(), url, keys).record(first.output(), "dev", "local", PublicationHistory.State.STORED);
+        var blocked = request("dev", 2, "v2", "1.21.1", loader, "2");
+        assertThrows(VersionConflict.class, () -> SnapshotBuilder.build(blocked, Map.of()));
+        var allowed = request("dev", 2, "v2", "1.21.1", loader, "1");
+        assertEquals(2, SnapshotBuilder.build(allowed, Map.of()).revision());
     }
 
     /// 复用已验证的原始字节，缺失目标从历史与当前扫描恢复。

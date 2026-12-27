@@ -1,5 +1,9 @@
 # pack-publisher 变更记录
 
+## 0.2.0（未发布）
+
+- 同一订阅支持 NeoForge、Forge、Fabric 升降级。包 ID、Minecraft 版本和加载器类型保持固定，换版须使用更高发布序号。`diff` 显示新旧加载器版本及 `game.loader.version` 变更。
+
 ## 0.1.0（未发布）
 
 - 修复 GBK 控制台中的中文乱码。帮助、`docs`、普通结果和诊断跟随 Java 检测到的控制台编码。无控制台或指定 `--json` 时继续使用 UTF-8。

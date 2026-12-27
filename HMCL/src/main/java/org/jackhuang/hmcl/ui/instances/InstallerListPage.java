@@ -5,6 +5,7 @@ package org.jackhuang.hmcl.ui.instances;
 import javafx.beans.value.ObservableValue;
 import javafx.geometry.Insets;
 import javafx.scene.control.ListView;
+import javafx.scene.control.Tooltip;
 import javafx.stage.FileChooser;
 import org.jackhuang.hmcl.game.GameComponentAnalyzer;
 import org.jackhuang.hmcl.game.GameComponentType;
@@ -17,6 +18,7 @@ import org.jackhuang.hmcl.ui.download.UpdateInstallerWizardProvider;
 import org.jackhuang.hmcl.util.TaskCancellationAction;
 import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jetbrains.annotations.Nullable;
+import xin.yanyuge.launcher.modpack.subscription.PackComponentAccess;
 
 import java.nio.file.Path;
 import java.util.*;
@@ -26,6 +28,8 @@ import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 public class InstallerListPage extends ListPaneBase<InstallerItem> {
     private final WeakListenerHolder listenerHolder = new WeakListenerHolder();
     private @Nullable HMCLGameInstance gameInstance;
+    /// Prevent a delayed permissions read from repopulating a refreshed or switched list.
+    private long loadRequest;
 
     /// Creates an installer list that reloads when `instanceContext` changes.
     ///
@@ -53,6 +57,8 @@ public class InstallerListPage extends ListPaneBase<InstallerItem> {
     @Override
     protected ItemCell<InstallerItem> createItemCell(ListView<InstallerItem> listView) {
         var cell = ItemCell.forNode(listView);
+        cell.itemProperty().addListener((var observable, @Nullable var previous, @Nullable var item) ->
+                cell.setTooltip(item != null && item.isDisable() ? new Tooltip(item.getAccessibleHelp()) : null));
         var feedback = cell.getFeedbackContainer();
         feedback.getStyleClass().add("installer-item-wrapper");
         feedback.setOnMouseClicked(event -> {
@@ -69,14 +75,19 @@ public class InstallerListPage extends ListPaneBase<InstallerItem> {
     public void loadInstance(HMCLGameInstance.Optional instance) {
         @Nullable HMCLGameInstance gameInstance = instance.instance();
         this.gameInstance = gameInstance;
-        if (gameInstance == null) {
-            getItems().clear();
-            return;
-        }
-
-        HMCLGameRepository repository = gameInstance.getRepository();
-
+        long request = ++loadRequest;
         getItems().clear();
+        if (gameInstance == null)
+            return;
+
+        PackComponentAccess.load(gameInstance, access -> {
+            if (request == loadRequest)
+                showComponents(gameInstance, access);
+        });
+    }
+
+    /// Locked entries have no click or remove callbacks, including clicks forwarded by the list cell.
+    private void showComponents(HMCLGameInstance gameInstance, PackComponentAccess access) {
         InstallerItem.InstallerItemGroup group = new InstallerItem.InstallerItemGroup(gameInstance.getVersion(), InstallerItem.Style.LIST_ITEM);
 
         // Conventional libraries: game, fabric, legacyfabric, forge, cleanroom, neoforge, liteloader, optifine
@@ -101,17 +112,10 @@ public class InstallerListPage extends ListPaneBase<InstallerItem> {
                 component.versionProperty().set(null);
             }
 
-            component.setOnInstall(() -> {
-                Controllers.getDecorator().startWizard(new UpdateInstallerWizardProvider(gameInstance, component.getComponentType(), libraryVersion));
-            });
-
-            component.setOnRemove(() -> repository.getDependency().updateInstanceAsync(
-                            gameInstance.getId(),
-                            publishedInstance -> repository.getDependency().removeComponentAsync(
-                                    publishedInstance,
-                                    component.getComponentType()))
-                    .whenCompleteAsync(Schedulers.javafx(), (ignored, failure) -> reloadCurrentInstance())
-                    .start());
+            if (bindRemoval(gameInstance, access, component)) {
+                component.setOnInstall(() -> Controllers.getDecorator().startWizard(
+                        new UpdateInstallerWizardProvider(gameInstance, component.getComponentType(), libraryVersion)));
+            }
 
             getItems().add(component);
         }
@@ -125,16 +129,32 @@ public class InstallerListPage extends ListPaneBase<InstallerItem> {
 
             InstallerItem installerItem = new InstallerItem(mark.componentType(), InstallerItem.Style.LIST_ITEM);
             installerItem.versionProperty().set(new InstallerItem.InstalledState(mark.version(), false, false));
-            installerItem.setOnRemove(() -> repository.getDependency().updateInstanceAsync(
-                            gameInstance.getId(),
-                            publishedInstance -> repository.getDependency().removeComponentAsync(
-                                    publishedInstance,
-                                    mark.componentType()))
-                    .whenCompleteAsync(Schedulers.javafx(), (ignored, failure) -> reloadCurrentInstance())
-                    .start());
+            bindRemoval(gameInstance, access, installerItem);
 
             getItems().add(installerItem);
         }
+    }
+
+    /// Bind both standard and third-party rows and check the published instance again before removal.
+    private boolean bindRemoval(HMCLGameInstance instance, PackComponentAccess access, InstallerItem item) {
+        GameComponentType type = item.getComponentType();
+        if (access.protects(type)) {
+            item.setDisable(true);
+            item.setAccessibleHelp(access.notice());
+            return false;
+        }
+        item.setOnRemove(() -> {
+            var manager = instance.getRepository().getDependency();
+            manager.updateInstanceAsync(instance.getId(), published -> {
+                PackComponentAccess.read(published).check(type);
+                return manager.removeComponentAsync(published, type);
+            }).whenCompleteAsync(Schedulers.javafx(), (@Nullable Void ignored, @Nullable Throwable failure) -> {
+                if (failure instanceof PackComponentAccess.LockedException locked)
+                    Controllers.showToast(locked.notice());
+                reloadCurrentInstance();
+            }).start();
+        });
+        return true;
     }
 
     private void reloadCurrentInstance() {
@@ -157,9 +177,10 @@ public class InstallerListPage extends ListPaneBase<InstallerItem> {
         }
 
         HMCLGameRepository repository = gameInstance.getRepository();
-        Task<?> task = repository.getDependency().updateInstanceAsync(
+        var manager = repository.getDependency();
+        Task<?> task = manager.updateInstanceAsync(
                 gameInstance.getId(),
-                publishedInstance -> repository.getDependency().installComponentLocalAsync(publishedInstance, file));
+                publishedInstance -> PackComponentAccess.installLocal(manager, publishedInstance, file));
         task.setName(i18n("install.installer.install_offline"));
         Controllers.taskDialog(task.whenCompleteAsync(Schedulers.javafx(), (ignored, exception) -> {
             if (exception == null) {

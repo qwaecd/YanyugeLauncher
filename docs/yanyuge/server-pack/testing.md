@@ -6,6 +6,16 @@
 
 以下各阶段记录保留当时的测试边界。P9 的统计早于取消修复，不能用它代表后续提交的全量测试结果。人工确认覆盖下载期间取消及游戏启动，真实客户端包进服、跨版升级、生产信任链和回退仍按[上线检查](deployment.md)逐项验收。
 
+### P10 加载器换版验收
+
+在 Windows、JDK 21、Gradle 9.9.3 下，先在 `tools/pack-publisher` 运行 `.\gradlew.bat --offline build check shadowJar --rerun-tasks`，110 项全部通过。再按下文设置 `YANYUGE_TEST_PUBLISHER_JAR`，在根目录离线运行启动器联调命令。HMCL 共 619 项，608 通过、11 跳过、零失败。跳过项为 GameDirectoriesTest 1 项、原生窗口相关 9 项和未配置远程测试数据的 PublisherPublicTest 1 项。开发 JAR、checkstyle 和 checkTranslations 通过。
+
+- [PackLoaderTest](../../../HMCL/src/test/java/xin/yanyuge/launcher/modpack/subscription/PackLoaderTest.java) 使用受控组件源验证 NeoForge、Forge、Fabric 的精确版本选择、版本列表刷新、补丁与实际依赖校验。独立 CLI 回环联调覆盖只在更高 revision 改变加载器版本及后续回退。
+- [PackUpdateTest](../../../HMCL/src/test/java/xin/yanyuge/launcher/modpack/subscription/PackUpdateTest.java) 覆盖文件与实例 JSON 同批更新、中断恢复、冲突保护和取消。PackSubscriptionTest 覆盖本地修改确认、确认过期、失败后选择继续及另一个仓库已换版时的快照重读。[PackComponentAccessTest](../../../HMCL/src/test/java/xin/yanyuge/launcher/modpack/subscription/PackComponentAccessTest.java) 核对专属实例组件限制和普通实例行为。
+- 在独立临时副本上两次运行 Minecraft 1.21.1 与真实 NeoForge 安装器的 `21.1.233 → 21.1.234 → 21.1.233` 测试。使用临时签名订阅，每次切换后刷新 HMCL 仓库，核对实例 ID、加载器补丁、签名订阅和主 JAR 摘要。直接获取组件列表超时，改用本机回环源提供两版列表和已对照官方 SHA-256 校验的安装材料，复用本地依赖，执行 HMCL 安装任务与整合包更新事务。
+
+本轮未验证公网完整下载、真实 Forge 或 Fabric 安装器、换版后的游戏启动和进服、生产签名和部署。上线前先升级启动器及发布工具，再按[部署交接](deployment.md)测试更高 revision 的加载器换版及回退。
+
 ### 干净检出
 
 在仓库根目录按[开发验证](../development.md)核对 Java 和 Gradle。建议用 JDK 21 复测虚拟线程取消行为。以下命令使用仓库内测试，无需临时脚本或本机游戏目录。

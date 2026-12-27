@@ -69,10 +69,12 @@ public final class LauncherHelper {
 
     private static final String LWJGL_3_4_1_TIP = "lwjgl3.4.1-ffm";
 
-    private final HMCLGameInstance gameInstance;
+    /// Refreshed for the same ID when pack preflight replaces or restores its loader.
+    private HMCLGameInstance gameInstance;
     private Account account;
     private Path scriptFile;
-    private final GameSettings.Effective setting;
+    /// Effective settings of the snapshot admitted for this launch.
+    private GameSettings.Effective setting;
     private LauncherVisibility launcherVisibility;
     private boolean showLogs;
     private QuickPlayOption quickPlayOption;
@@ -134,7 +136,13 @@ public final class LauncherHelper {
     public void launch() {
         FXUtils.checkFxUserThread();
         if (scriptFile == null)
-            packStartup.begin(gameInstance, setting, this::launchPrepared);
+            packStartup.begin(gameInstance, setting, ready -> {
+                if (ready != gameInstance) {
+                    gameInstance = ready;
+                    setting = ready.getEffectiveSettings();
+                }
+                launchPrepared();
+            });
         else
             launchPrepared();
     }

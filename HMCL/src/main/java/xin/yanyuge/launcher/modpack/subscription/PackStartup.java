@@ -29,11 +29,11 @@ public final class PackStartup {
     }
 
     /// Only a real launch enters this flow. Do not check when exporting a script.
-    public void begin(HMCLGameInstance instance, GameSettings.Effective settings, Runnable launch) {
+    public void begin(HMCLGameInstance instance, GameSettings.Effective settings, Consumer<HMCLGameInstance> launch) {
         boolean enabled = PackCheck.enabled(settings, justInstalled);
         justInstalled = false;
         if (!instance.isModpack() && !PackCheck.pending(instance)) {
-            launch.run();
+            launch.accept(instance);
             return;
         }
         var packs = PackSettings.current();
@@ -45,16 +45,16 @@ public final class PackStartup {
                 Controllers.dialog(new MessageDialogPane.Builder(text("无法读取实例信息。", "Could not inspect the instance."),
                         instance.getId().toString(), MessageDialogPane.MessageType.ERROR).plainText().ok(null).build());
             } else if (!managed) {
-                launch.run();
+                launch.accept(instance);
             } else {
-                run(check, enabled, launch);
+                run(check, enabled, false, () -> launch.accept((HMCLGameInstance) check.instance()));
             }
         }, Schedulers.javafx());
     }
 
     /// Use the task queue only when checking or recovering. Wait for stop notification before any launch.
-    private void run(PackCheck check, boolean enabled, Runnable launch) {
-        var task = check.run(enabled);
+    private void run(PackCheck check, boolean enabled, boolean confirmed, Runnable launch) {
+        var task = confirmed ? check.confirm() : check.run(enabled);
         if (!enabled && !check.pending()) {
             task.whenCompleteAsync(Schedulers.javafx(), (result, error) ->
                     finish(check, error == null ? result : PackCheck.Result.CANCEL, enabled, launch)).start();
@@ -62,7 +62,9 @@ public final class PackStartup {
         }
         var executor = task.executor();
         var progress = new PackProgress(executor);
-        progress.show(text("检查服务器整合包", "Checking server pack")).thenAcceptAsync(success -> {
+        String title = confirmed ? text("修复加载器并更新整合包", "Repairing loader and updating pack")
+                : text("检查服务器整合包", "Checking server pack");
+        progress.show(title).thenAcceptAsync(success -> {
             @Nullable PackCheck.Result result = task.getResult();
             if (result == null || !success || executor.isCancelled())
                 result = PackCheck.Result.CANCEL;
@@ -85,11 +87,19 @@ public final class PackStartup {
             }
             return;
         }
+        if (result == PackCheck.Result.CONFIRM) {
+            var decision = new Decision(true, ignored -> run(check, true, true, launch));
+            Controllers.dialog(new MessageDialogPane.Builder(check.message(),
+                    text("确认修复加载器", "Confirm loader repair"), MessageDialogPane.MessageType.WARNING)
+                    .plainText().addAction(text("修复并继续", "Repair and continue"), decision::accept)
+                    .addCancel(decision::cancel).build());
+            return;
+        }
         boolean repair = result == PackCheck.Result.REPAIR;
         String hint = repair
                 ? text("请先排除占用或恢复文件，再重试修复。", "Resolve file conflicts or locks before retrying repair.")
                 : text("继续使用本地版本可能无法进入服务器。", "The local version may not be able to join the server.");
-        var decision = new Decision(repair && enabled, retry -> run(check, retry, launch));
+        var decision = new Decision(repair && enabled, retry -> run(check, retry, false, launch));
         Controllers.dialog(new MessageDialogPane.Builder(check.message() + "\n" + hint,
                 text("服务器整合包", "Server pack"), MessageDialogPane.MessageType.WARNING)
                 .plainText().addAction(repair ? text("修复", "Repair") : text("继续启动", "Launch anyway"), decision::accept)

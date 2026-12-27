@@ -21,7 +21,7 @@ public record PackManifest(int schemaVersion, String id, String name, String ver
         files = List.copyOf(files);
     }
 
-    /// Fixed Minecraft and loader coordinates for the instance.
+    /// The Minecraft version and loader family are fixed. Each publication pins an exact loader version.
     @NotNullByDefault
     public record Game(String minecraft, GameComponentType loader, String loaderVersion) {
     }

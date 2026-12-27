@@ -173,9 +173,24 @@ record SignedManifest(byte @Unmodifiable [] raw, byte @Unmodifiable [] signature
         return result;
     }
 
-    /// 同一 URL 的已用序号不可改变订阅身份或游戏组件。
+    /// 仅忽略可由启动器切换的加载器版本。保留 Minecraft、加载器类型和所有扩展字段的原有约束。
+    private static JsonObject fixedGame(JsonObject manifest) {
+        var game = manifest.getAsJsonObject("game").deepCopy();
+        var loader = game.getAsJsonObject("loader");
+        switch (loader.get("type").getAsString()) {
+            case "neoforge", "forge", "fabric" -> loader.remove("version");
+        }
+        return game;
+    }
+
+    /// 历史遍历没有顺序，此处只比较固定身份。构建和发布另外检查序号及同序号原始字节。
     void compatible(JsonObject next) throws VersionConflict {
-        if (!json.get("id").equals(next.get("id")) || !json.get("game").equals(next.get("game")))
+        if (!json.get("id").equals(next.get("id")) || !fixedGame(json).equals(fixedGame(next)))
             throw new VersionConflict("IDENTITY_CONFLICT");
+    }
+
+    /// 已验签的目标加载器版本，按原始字符串展示。
+    String loaderVersion() {
+        return json.getAsJsonObject("game").getAsJsonObject("loader").get("version").getAsString();
     }
 }

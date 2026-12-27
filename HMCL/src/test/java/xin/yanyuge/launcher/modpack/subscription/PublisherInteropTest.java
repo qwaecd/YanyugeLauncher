@@ -92,7 +92,8 @@ class PublisherInteropTest {
             assertArrayEquals(Files.readAllBytes(input), Files.readAllBytes(staged));
             Files.writeString(input, "value = 2");
             String original = Files.readString(config);
-            Files.writeString(config, original.replace("optional = [\"example_optional\"]", "optional = []"));
+            Files.writeString(config, original.replace("optional = [\"example_optional\"]", "optional = []")
+                    .replace("loader_version = \"21.1.233\"", "loader_version = \"21.1.234\""));
             byte @Unmodifiable [] saved = Files.readAllBytes(optional);
             Files.delete(optional);
             Path mod = root.resolve("client/mods/test.jar");
@@ -100,6 +101,7 @@ class PublisherInteropTest {
             run(root, "build", "--offline", "--version", "v2");
             publish(root, 1);
             var second = client.check(first);
+            assertEquals("21.1.234", second.manifest().game().loaderVersion());
             assertEquals(2, second.manifest().revision());
             assertEquals("v2", second.manifest().version());
             assertEquals(6, second.manifest().files().size());
@@ -122,6 +124,7 @@ class PublisherInteropTest {
             run(root, "build", "--offline", "--version", "v4");
             publish(root, 0);
             var restored = client.check(third);
+            assertEquals(first.manifest().game(), restored.manifest().game());
             assertEquals(4, restored.manifest().revision());
             assertEquals(first.manifest().files(), restored.manifest().files());
         } finally {

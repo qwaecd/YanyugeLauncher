@@ -7,7 +7,7 @@
 只在点击启动游戏时检查专属实例，打开启动器不预查。遵循全局及实例继承后的 `GameSettings::notCheckGameProperty`，不要把异常退出标记当成此开关，也不另加自动更新选项。
 
 - **检查关闭**，无条件跳过整合包检测。零清单请求，不读远程版本、不验本地哈希、不查必需 Mod 启用或存在状态、不修复、不弹更新失败窗、不新增启动限制。首次安装和管理界面权限另见[安装](installation.md)与[管理](mod-management.md)。
-- **检查开启**，读取绑定、获取对应目录的签名清单，验证身份、发布序号和固定游戏组件。执行 P5、P6 后进入 HMCL 原有启动逻辑。一次点击只触发一次检查。
+- **检查开启**，读取绑定、获取对应目录的签名清单，验证身份、发布序号及游戏组件兼容性。执行差异规划和事务后进入 HMCL 原有启动逻辑。正常更新只取一次清单，确认本地加载器修复时沿用刚才的目标。
 - 没有按大小区分的「微小更新」功能。所有正常更新均自动执行同一文件级流程，不另弹确认。复用 HMCL 进度界面，可显示本地与目标版本、更新说明、文件数和下载量。
 - 清单请求要有时限。PackClient 连接上限 3 秒，清单和签名共享 8 秒时限。大文件沿用 HMCL 下载策略。
 
@@ -17,7 +17,8 @@
 
 | 条件 | 结果 |
 |---|---|
-| id 不符，Minecraft、加载器类型或版本任一改变 | 拒绝本次更新，不重建游戏组件。 |
+| id 不符、Minecraft 版本改变、切换加载器类型或不支持的加载器换版 | 拒绝本次更新。 |
+| NeoForge、Forge、Fabric 的版本改变 | 按 P10 生成组件计划，允许独立换版和同批文件更新。 |
 | 远程 revision 较小 | 拒绝降级。运维回退需将旧内容以更高序号重新发布。 |
 | revision 相等 | 无新发布，仍按策略检查缺失、禁用、损坏并修复。 |
 | 远程 revision 较大 | 直接从本地版本规划到目标快照，允许跳过中间版本。 |
@@ -26,7 +27,7 @@
 
 ### 调用与返回值
 
-工作线程调用 [PackPlanner.plan(instance, trust, candidate, previous)](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackPlanner.java)。从实例的 modpack.cfg 重读并验签，重新验证候选原文，复用 P2 的订阅、身份、组件和序号约束。直接检查桌面版隔离根目录，避免 getRunDirectory() 加载设置时触发迁移。只读新旧清单路径及 Mod 的禁用变体，无网络请求，不扫描额外 Mod。当前每次完整计算长度与 SHA-256，不持久化校验缓存。
+工作线程调用 [PackPlanner.plan(instance, trust, candidate, previous)](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackPlanner.java)。从实例的 modpack.cfg 重读并验签，重新验证候选原文，复用 P2 的订阅、身份、组件和序号约束。直接检查桌面版隔离根目录，避免 getRunDirectory() 加载设置时触发迁移。读取新旧清单路径、Mod 的禁用变体及支持换版的实例组件信息，无网络请求，不扫描额外 Mod。当前每次完整计算长度与 SHA-256，不持久化校验缓存。
 
 [PackPlan](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackPlan.java) 包含两份可信快照、不可变变更列表和成功后应提交的 next 状态。没有文件操作时也可能有新发布或状态需要保存。
 
@@ -50,7 +51,7 @@
 
 ### P7 调用顺序
 
-入口为 [PackUpdate](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackUpdate.java)。构造时绑定实例、PackTrust 和该实例正在启动或运行的实时判断。PackCheck 在工作线程协调恢复、更新和启动。首次交接、关闭检查或选择继续时只处理待恢复事务和启动锁。
+入口为 [PackUpdate](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackUpdate.java)。构造时绑定实例、PackTrust 和该实例正在启动或运行的实时判断。PackCheck 在工作线程协调恢复、更新和启动。首次交接、关闭检查或选择继续时只处理待恢复事务、启动锁和本地实例快照。
 
 1. 独立调用 `recover()`。没有待处理目录时直接返回。有待处理记录时取得实例锁，只读取本地恢复所需的订阅、签名和受影响文件。恢复失败须停止启动并保留现场。不得为恢复发起远程请求。
 2. 仅在启用检查时从原绑定获取候选，调用 `plan(candidate)` 读取持久化历史并进行 P5 比较。用同一仓库的依赖管理器运行 `apply(manager, plan)` 返回的单次 HMCL Task。获取锁后和暂存结束时都会重新规划并比较，拒绝过期计划。发布、历史和文件都未改变时跳过提交。
@@ -69,9 +70,19 @@
 | active，订阅 UUID 与日志一致 | 已提交。将 keep 整体移入 `recovery/<UUID>/`，保留原相对路径，核对玩家副本后清理普通备份。 |
 | 日志损坏、原配置不符、链接逃逸或发生新的修改 | 停止并保留可恢复文件。排除占用、恢复正确目录或另存新修改后重新执行恢复，不手动清空 active。 |
 
-所有写入通过 PackDownloads.stage 完成暂存，复核长度和 SHA-256。写完 journal.json、校验值和签名候选后将 scratch 原子改名为 active，再逐项移动旧文件和暂存文件。移除与替换只备份受影响文件，恢复时利用暂存与备份的位置判断单项进度。验证完成后一次原子替换 modpack.cfg，连同历史一起提交。结束时先将 active 原子改名回 scratch，防止清理中断被当成未完成更新。
+清单列出的整合包文件通过 PackDownloads.stage 完成暂存，复核长度和 SHA-256。实例 JSON 的暂存见 P10。写完 journal.json、校验值和签名候选后将 scratch 原子改名为 active，再逐项移动旧文件和暂存文件。移除与替换只备份受影响文件，恢复时利用暂存与备份的位置判断单项进度。验证完成后一次原子替换 modpack.cfg，连同历史一起提交。结束时先将 active 原子改名回 scratch，防止清理中断被当成未完成更新。
 
 要求实例文件与事务目录支持同卷移动及原子改名。日志摘要用于发现意外损坏，不能代替发布验签或抵御能改写整棵本地目录的攻击者。进程中断可能留下空目录，不自动删除玩家目录。尚未验证物理掉电时的文件系统持久性。
+
+## P10 加载器换版
+
+1. 发布端保持订阅目录、包 ID、Minecraft 版本和加载器类型不变。只调整 `game.loader_version` 也要签发更高的 revision。NeoForge、Forge、Fabric 允许向任一方向换版，其他类型仍固定。不会主动追踪最新版本。
+2. [PackLoader](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackLoader.java) 比较上次签名版本、实际实例补丁和新目标。正常发布自动执行。玩家改动或移除同类型加载器时，需确认修复，取消则终止本次启动。Fabric 的 `fabric-loader`、`intermediary` 依赖声明缺失或版本不符时同样需要确认。即使 revision 相同也可确认修复。确认绑定原计划，重新上锁后复验文件、实例 JSON 摘要与订阅。跨类型、多个加载器、无法确认本体版本或无法安全重建的实例停止自动修改。
+3. 暂存整合包文件后，按 MC 和精确版本查询 HMCL 组件源。未命中时强制刷新一次。调用 `installComponentRemoteAsync` 生成未提交的实例清单，核对主 JAR 指向、下载信息、补丁和库依赖。共享库和下载缓存由 HMCL 管理，失败时可能留有已下载内容，不清理旧依赖。独立玩家设置、存档不参与重建，手工写入实例 JSON 顶层的非标准字段可能随 HMCL 的补丁重建丢失。
+4. [PackMetadata](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackMetadata.java) 只接受仓库定位的本地实例 JSON。备份旧原文、暂存新 JSON，记录文件名和新旧摘要到同一日志。应用文件后原子替换实例 JSON，旧文件不会先被移走。重新读取实例和组件，最后提交 modpack.cfg。只有订阅 UUID 匹配才算已提交。未提交时先原子恢复旧 JSON 再逆序恢复文件。发现第三种内容、路径改变或原子替换失败时保护现场。旧版无组件记录的文件事务仍可恢复。
+5. 取得启动锁后按原 ID 重读本地实例快照，保留账号和启动参数。玩家在弹窗中选择继续时也会获取最新快照，避免误用另一进程换版前的加载器。检查关闭时仅收尾已经开始的本地事务并执行本地启动交接，跳过远程检查和整合包文件校验。更新失败且旧加载器、必需文件可用时允许玩家选择继续，恢复失败、实例仍不匹配或启动锁不可用时不放行。
+
+组件管理页和安装向导通过 [PackComponentAccess](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackComponentAccess.java) 锁定专属实例的 Minecraft 与加载器，完整性开关不解除限制。离线选择文件和拖放仅接受单独的 OptiFine 安装器。存在暂存或待恢复事务时组件编辑暂时只读。普通实例和其他整合包继续使用 HMCL 原有规则。
 
 ## 失败和取消
 

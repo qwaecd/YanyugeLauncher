@@ -39,7 +39,7 @@ class PublisherTest {
     @TempDir
     Path dir;
 
-    /// 真实签名的多版本本地发布，覆盖只读预演、锁、内容复用、回滚及元数据丢失。
+    /// 真实签名的多版本本地发布，覆盖只读预演、锁、内容复用、回滚、单独换版及元数据丢失。
     @Test
     void localPublication() throws Exception {
         Path file = template();
@@ -76,6 +76,17 @@ class PublisherTest {
             assertEquals(i == 4 ? 0 : 1, data.get("uploadObjects").getAsInt());
             assertEquals(-1, Files.mismatch(candidate.resolve("manifest.json"), site.resolve("manifest.json")));
         }
+        Files.writeString(file, Files.readString(file).replace("21.1.233", "21.1.234"));
+        // 本地候选必须精确匹配配置，历史兼容性不能放宽验证。
+        invoke(7, "publish", "--dry-run", "--config", project);
+        invoke(0, "build", "--no-external", "--config", project);
+        var diff = invoke(0, "diff", "--config", project).getAsJsonObject("data");
+        assertEquals("21.1.233", diff.get("previousLoaderVersion").getAsString());
+        assertEquals("21.1.234", diff.get("loaderVersion").getAsString());
+        assertEquals("game.loader.version", diff.getAsJsonArray("metadata").get(0).getAsString());
+        var published = invoke(0, "publish", "--config", project).getAsJsonObject("data");
+        assertEquals(5, published.get("revision").getAsInt());
+        assertEquals(0, published.get("uploadObjects").getAsInt());
         Files.delete(site.resolve("manifest.json.sig"));
         invoke(6, "publish", "--config", project);
         Files.delete(site.resolve("manifest.json"));

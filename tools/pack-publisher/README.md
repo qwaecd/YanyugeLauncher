@@ -8,7 +8,7 @@
 
 ```powershell
 .\gradlew.bat clean build
-$jar = (Resolve-Path build/libs/pack-publisher-0.1.0.jar).Path
+$jar = (Resolve-Path build/libs/pack-publisher-0.2.0.jar).Path
 java -jar $jar --version
 java -jar $jar docs agent-guide
 java -jar $jar docs config-schema --json
@@ -107,6 +107,12 @@ java -jar $jar docs commands/build
 ```
 
 先将示例地址替换为目标实际订阅目录。默认输出 `dist/staging/` 的清单、签名和内容寻址对象。工作区和输出须能同卷原子移动。已识别 Mod 可通过去掉 `--no-external` 使用平台，需复核自托管授权。auto 按完整订阅地址的已用序号递增，无本地历史时从 1 开始。未发布候选可在相同序号重建。业务内容不变时返回 NO_CHANGES 并保留签名字节，显式 `--allow-unchanged` 可生成新候选。
+
+### 更新加载器版本
+
+同一订阅固定 `pack.id`、`game.minecraft` 和 `game.loader`。如果使用 NeoForge、Forge 或 Fabric，可在 `publisher.toml` 的 `[game]` 中修改 `loader_version`，写入已验证的精确版本。其他加载器仍固定版本。发布前请先让玩家升级到支持换版的启动器，旧启动器会拒绝这次更新。
+
+重新构建后运行 `diff`，核对 `previousLoaderVersion` 和 `loaderVersion`。即使只换加载器也需要更高的 `revision`。回退时把 `loader_version` 改回旧值，按新发布处理，保留 `revision = "auto"` 即可。发布工具不会联网检查目标加载器是否可用或兼容。
 
 ## 复验和版本差异
 

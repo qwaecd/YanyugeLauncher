@@ -2,6 +2,12 @@
 
 [发布工具索引](../publisher-cli.md) · [验收矩阵](testing.md) · [仓库开发验证](../../development.md)
 
+## 同订阅加载器换版验收记录
+
+在 Windows 的 `tools/pack-publisher/` 运行 `.\gradlew.bat --offline build check shadowJar --rerun-tasks`，110 项测试全部通过。另用 JDK 17 运行独立 JAR 的 `docs commands/diff --json`，确认加载器差异字段已写入离线文档。
+
+[VersionTest](../../../../tools/pack-publisher/publisher-core/src/test/java/cn/qwaecd/publisher/core/VersionTest.java) 用合成输入和临时密钥验证 NeoForge、Forge、Fabric 的升级、跳号、回退、历史复验和复用，以及低序号、同序号改版、跨游戏版本、跨加载器、其他固定加载器换版的拒绝路径。[PublisherTest](../../../../tools/pack-publisher/publisher-cli/src/test/java/cn/qwaecd/publisher/cli/PublisherTest.java) 在临时本地存储验证配置与候选版本不一致时阻止预演，重新构建后仅改变加载器即可生成更高序号，差异列出新旧版本，发布无需重传文件对象。这组测试未下载或启动游戏，也未访问真实 COS。
+
 ## PowerShell 中文输出验收记录
 
 在代码页 936 的 PowerShell 中用旧 JAR 复现无参数帮助、`docs index` 和参数错误乱码。修复后，Windows PowerShell 5.1（JDK 17）和 PowerShell 7（JDK 17、21、25）在代码页 936、65001 下直接显示文档和诊断均正常。PowerShell 7 重定向的文档和 JSON 按 UTF-8 回读通过。JDK 17、21 在输入和输出代码页不同时可能采用输入编码，已验证[对齐两者](../../../../tools/pack-publisher/QUICKSTART.md#首次准备)后显示正常。
@@ -58,7 +64,7 @@ P3 完成[签名快照](manifest-signing.md)、自托管去重、外部公钥复
 - 仓库根以如下命令启用 [PublisherInteropTest](../../../../HMCL/src/test/java/xin/yanyuge/launcher/modpack/subscription/PublisherInteropTest.java)。仅指定已审查的本地 JAR。未设置变量时跳过该跨工程测试。连同 PackSubscriptionTest、PackManifestParserTest、PackDownloadsTest 共 101 例通过，无跳过。根工程 checkstyle 和 checkTranslations 通过。构建有 JavaFX 模块和弃用选项警告。
 
 ```powershell
-$env:YANYUGE_TEST_PUBLISHER_JAR = (Resolve-Path tools/pack-publisher/build/libs/pack-publisher-0.1.0.jar).Path
+$env:YANYUGE_TEST_PUBLISHER_JAR = (Resolve-Path tools/pack-publisher/build/libs/pack-publisher-0.2.0.jar).Path
 .\gradlew.bat :HMCL:test --rerun --tests xin.yanyuge.launcher.modpack.subscription.PublisherInteropTest --tests xin.yanyuge.launcher.modpack.subscription.PackSubscriptionTest --tests xin.yanyuge.launcher.modpack.manifest.PackManifestParserTest --tests xin.yanyuge.launcher.modpack.download.PackDownloadsTest checkstyle checkTranslations
 ```
 
@@ -117,7 +123,7 @@ $env:YANYUGE_TEST_PUBLISHER_JAR = (Resolve-Path tools/pack-publisher/build/libs/
 | `.\gradlew.bat shadowJar` | Gradle Shadow 插件生成单个 Fat JAR |
 | `.\gradlew.bat build` | 构建并生成发行 JAR |
 
-独立语义化版本由项目 `gradle.properties` 管理，从 `0.1.0` 开始。当前唯一发行物为 `build/libs/pack-publisher-0.1.0.jar`，普通模块 JAR 仅作中间产物。不生成其他发行归档。完成 MVP 验收后再决定是否进入 1.0.0。默认构建不执行外网联调。本期不增加 GitHub Actions 工作流。
+独立语义化版本由项目 `gradle.properties` 管理，从 `0.1.0` 开始。当前唯一发行物为 `build/libs/pack-publisher-0.2.0.jar`，普通模块 JAR 仅作中间产物。不生成其他发行归档。完成 MVP 验收后再决定是否进入 1.0.0。默认构建不执行外网联调。本期不增加 GitHub Actions 工作流。
 
 实现时维护子项目 README、CHANGELOG、JAR 内置中文文档、[根变更记录](../../../../CHANGELOG.md)和[维护入口](../publisher-cli.md)。仓库专题解释设计与验收，内置文档面向实际用户和 Agent。只记录确已运行的验证结果。
 

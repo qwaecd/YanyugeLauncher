@@ -161,13 +161,16 @@ public final class PackTrust {
             this(directory, json, signature, manifest, null);
         }
 
-        /// A new publication must preserve the subscription, pack identity and fixed game components.
+        /// Only a new signed revision may change the pin of an updatable loader, in either direction.
         void checkSuccessor(Publication next) throws IOException {
             if (!directory.toString().equals(next.directory.toString())
                     || !Objects.equals(testKey, next.testKey)
                     || !manifest.id().equals(next.manifest.id()))
                 throw new IOException("Server pack subscription mismatch");
-            if (!manifest.game().equals(next.manifest.game()))
+            var current = manifest.game();
+            var target = next.manifest.game();
+            if (!current.minecraft().equals(target.minecraft()) || current.loader() != target.loader()
+                    || !current.loaderVersion().equals(target.loaderVersion()) && !PackLoader.supported(current.loader()))
                 throw new IOException("Server pack component change unsupported");
             if (next.manifest.revision() < manifest.revision())
                 throw new IOException("Server pack revision rollback");

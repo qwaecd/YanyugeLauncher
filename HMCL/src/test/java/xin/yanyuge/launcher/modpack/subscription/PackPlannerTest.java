@@ -49,7 +49,8 @@ class PackPlannerTest {
     /// Construct a temporary repository with the desktop subscription layout.
     PackPlannerTest(@TempDir Path base) throws Exception {
         root = Files.createDirectories(base.resolve("versions/Fixture"));
-        write("Fixture.json", "{\"mainClass\":\"fixture.Main\"}");
+        write("Fixture.json", """
+                {"mainClass":"fixture.Main","root":true,"patches":[{"id":"game","version":"1.20.1"},{"id":"forge","version":"47"}]}""");
         var repository = new PackWorkspace(base.resolve("versions"));
         repository.refresh();
         instance = repository.getInstance(new GameInstanceID("Fixture"));
@@ -303,7 +304,7 @@ class PackPlannerTest {
 
     /// All successor checks apply at the planning boundary, independently of network fetching.
     @ParameterizedTest
-    @ValueSource(strings = {"fixture", "1.20.1", "forge", "47", "revision", "equal"})
+    @ValueSource(strings = {"fixture", "1.20.1", "forge", "revision", "equal"})
     void incompatiblePublication(String field) throws Exception {
         var old = release(4);
         var next = switch (field) {

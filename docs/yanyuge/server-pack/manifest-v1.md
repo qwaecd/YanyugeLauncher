@@ -59,7 +59,7 @@
 | name、version | 非空字符串，分别为初始实例名与展示版本。版本名自由命名，不做语义比较。 |
 | revision | 整数，每个订阅路径独立递增。相同序号代表同次发布。 |
 | publishedAt、changelog | 可选，分别为带时区的时间字符串和更新说明。 |
-| game | 必填。minecraft、loader.type 和 loader.version 均为非空字符串，必须能映射到受支持组件。每次更新核对三项。 |
+| game | 必填。minecraft、loader.type 和 loader.version 均为非空字符串。固定前两项。仅 neoforge、forge、fabric 允许在更高 revision 指定另一精确版本，允许回退。不解析 latest 等浮动标签。 |
 | files | 文件对象数组，代表发布方管理的完整目标集合。移除操作由客户端比较上一次清单推导。 |
 
 | 文件字段 | 约束 |

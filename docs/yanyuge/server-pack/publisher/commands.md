@@ -14,7 +14,7 @@ P5 已实现 `build --allow-unchanged`、`verify [--remote]` 和 `diff`。两个
 
 P6–P8 支持 `inspect <目录> [--public-key <文件> --public-url <目录地址>]`，两项验签参数必须同时出现或同时省略。publish、status 与 verify 共用目标和输出覆盖参数，要求本地候选及可信公钥。status 成功表示查询完成，需单独检查 storageState、publicState、pendingTransaction。publish --dry-run 只读，正式发布返回 STORED 或 PUBLISHED。退出 10 时保留 data 和 publicPending。
 
-以下是 MVP 的 `java -jar pack-publisher-0.1.0.jar <命令>` 接口。无参数显示中文帮助，支持根及子命令 `--help`、根 `--version`。不弹窗，默认不读控制台输入，参数缺失或歧义明确失败。每项外部写入须由对应命令显式触发。
+以下是 MVP 的 `java -jar pack-publisher-0.2.0.jar <命令>` 接口。无参数显示中文帮助，支持根及子命令 `--help`、根 `--version`。不弹窗，默认不读控制台输入，参数缺失或歧义明确失败。每项外部写入须由对应命令显式触发。
 
 | 命令 | 行为与边界 |
 |---|---|

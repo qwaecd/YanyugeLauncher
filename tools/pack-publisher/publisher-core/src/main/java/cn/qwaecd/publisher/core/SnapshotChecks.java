@@ -100,10 +100,11 @@ public final class SnapshotChecks {
                          @Unmodifiable Map<String, Object> before, @Unmodifiable Map<String, Object> after) {
     }
 
-    /// 差异仅对比上次成功状态；无基线时全部文件为新增。
+    /// 差异仅对比上次成功状态。无基线时全部文件为新增，旧版信息为空。
     @NotNullByDefault
     public record Diff(String baseline, @Nullable Long previousRevision, @Nullable String previousVersion,
-                       long revision, String version, @Unmodifiable List<String> metadata,
+                       @Nullable String previousLoaderVersion, long revision, String version,
+                       String loaderVersion, @Unmodifiable List<String> metadata,
                        @Unmodifiable List<String> added, @Unmodifiable List<String> removed,
                        @Unmodifiable List<Change> changed, long newLocalBytes) {
     }
@@ -141,11 +142,18 @@ public final class SnapshotChecks {
                 changed.add(new Change(entry.getKey(), fields, values(old, fields), values(file, fields)));
         }
         var next = current.json();
-        @Unmodifiable List<String> metadata = List.of("name", "version", "changelog").stream()
-                .filter(key -> previous != null && !Objects.equals(previous.json().get(key), next.get(key))).toList();
+        List<String> metadata = new ArrayList<>();
+        if (previous != null) {
+            for (String key : List.of("name", "version", "changelog"))
+                if (!Objects.equals(previous.json().get(key), next.get(key)))
+                    metadata.add(key);
+            if (!previous.loaderVersion().equals(current.loaderVersion()))
+                metadata.add("game.loader.version");
+        }
         return new Diff(baseline, previous == null ? null : previous.revision(),
-                previous == null ? null : previous.json().get("version").getAsString(), current.revision(),
-                next.get("version").getAsString(), metadata, List.copyOf(added), List.copyOf(before.keySet()),
+                previous == null ? null : previous.json().get("version").getAsString(),
+                previous == null ? null : previous.loaderVersion(), current.revision(), next.get("version").getAsString(),
+                current.loaderVersion(), List.copyOf(metadata), List.copyOf(added), List.copyOf(before.keySet()),
                 List.copyOf(changed), bytes);
     }
 

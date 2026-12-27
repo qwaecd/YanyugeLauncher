@@ -28,7 +28,7 @@ import static xin.yanyuge.launcher.modpack.subscription.PackStorage.*;
 
 /// The active directory is the write-ahead record. Only a matching atomic subscription commits it.
 @NotNullByDefault
-record PackJournal(UUID id, Content original, @Unmodifiable List<Item> items) {
+record PackJournal(UUID id, Content original, @Unmodifiable List<Item> items, @Nullable PackMetadata metadata) {
     /// Strict decoder for local, potentially damaged records.
     private static final Gson JSON = new GsonBuilder().setStrictness(Strictness.STRICT).disableHtmlEscaping().create();
 
@@ -57,7 +57,12 @@ record PackJournal(UUID id, Content original, @Unmodifiable List<Item> items) {
             @Nullable Entry entry = change.target();
             return new Item(change.path(), change.before(),
                     entry == null ? null : new Content(entry.size(), entry.sha256()), change.protect());
-        }).toList());
+        }).toList(), null);
+    }
+
+    /// Bind only the locally staged HMCL metadata to the same transaction as the payloads.
+    PackJournal withMetadata(PackMetadata staged) {
+        return new PackJournal(id, original, items, staged);
     }
 
     /// Publish the complete record only after all staged files and the candidate envelope exist.
@@ -83,12 +88,18 @@ record PackJournal(UUID id, Content original, @Unmodifiable List<Item> items) {
             Installed current = new PackSubscriptions(instance, trust).read().orElseThrow(
                     () -> new IOException("Missing transaction subscription"));
             if (journal.id.equals(current.transaction())) {
+                if (journal.metadata != null)
+                    journal.metadata.verify(storage, instance, current.publication().manifest().game());
                 journal.retain(storage);
             } else {
                 require(storage.root.resolve("modpack.cfg"), journal.original);
                 Installed candidate = new PackSubscriptions(storage.metadata("active/next.cfg", false), trust)
                         .read().orElseThrow(() -> new IOException("Missing transaction target"));
                 journal.validate(instance, current, candidate);
+                if (journal.metadata != null) {
+                    journal.metadata.restore(storage, instance);
+                    checkpoint.reached("loader-restored", -1);
+                }
                 for (int i = journal.items.size() - 1; i >= 0; i--) {
                     journal.restore(storage, i);
                     checkpoint.reached("restored", i);
@@ -134,6 +145,8 @@ record PackJournal(UUID id, Content original, @Unmodifiable List<Item> items) {
             throw new IOException("Pack transaction mismatch");
         var installed = current.publication().manifest();
         var target = candidate.publication().manifest();
+        if (metadata == null ? !installed.game().equals(target.game()) : !PackLoader.supported(target.game().loader()))
+            throw new IOException("Invalid loader recovery operation");
         PackPlanner.checkedPaths(instance, installed, target);
         var old = index(installed);
         var next = index(target);

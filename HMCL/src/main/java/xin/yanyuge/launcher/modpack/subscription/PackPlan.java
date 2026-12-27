@@ -13,10 +13,27 @@ import java.util.Set;
 /// Read-only comparison result. Stage all inputs before changing any path, including reuse sources.
 /// The target publication and next state belong to the same future successful commit.
 @NotNullByDefault
-public record PackPlan(Publication installed, Publication target, @Unmodifiable List<Change> changes, State next) {
+public record PackPlan(Publication installed, Publication target, @Unmodifiable List<Change> changes, State next,
+                       @Nullable Loader loader) {
     /// Freeze the operation order independently of the planner.
     public PackPlan {
         changes = List.copyOf(changes);
+    }
+
+    /// The exact metadata observed before planning. A missing loader has no actual version.
+    @NotNullByDefault
+    public record Loader(Content before, @Nullable String actual) {
+    }
+
+    /// Rebuild a changed pin even if the pack contains no changed files.
+    boolean changesLoader() {
+        return loader != null && (!installed.manifest().game().equals(target.manifest().game())
+                || !PackLoader.matches(target.manifest().game(), loader.actual()));
+    }
+
+    /// Only unexpected local changes require an explicit decision before replacing metadata.
+    boolean needsConfirmation() {
+        return loader != null && !PackLoader.matches(installed.manifest().game(), loader.actual());
     }
 
     /// Per-instance history. Disabled IDs are a fallback when the old optional file is missing.

@@ -12,6 +12,12 @@ TaskListener 只跟踪本次执行器中 FetchTask 与 PackDownloads 暂存任�
 
 ModListPage 负责展示标签、过滤待操作项、提示跳过原因，原有 ModManager 继续执行文件操作。业务判断集中在 PackModAccess 和 PackModPolicy，见[管理规则与验证失败处理](mod-management.md)。不改 HMCLCore 的识别、下载和重复 ID 行为，不注册新的 Provider。
 
+## P10 加载器接入
+
+在 [PackCheck](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackCheck.java) 校验订阅后比较本地实例。组件安装使用 HMCL 公开的 `installComponentRemoteAsync` 和 `checkComponentCompletionAsync`，实例 JSON 与受管文件共用 [PackUpdate](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackUpdate.java) 的日志和提交点，详见[恢复顺序](update.md#p10-加载器换版)。普通组件向导会在自己的事务中提前提交实例 JSON，故不直接调用其 `updateInstanceAsync`。
+
+HMCL 仓库保留不可变实例快照。更换或恢复 JSON 后需要刷新仓库并按原 ID 取回实例。PackStartup 交回最新对象，LauncherHelper 在解析启动清单前更新该对象和继承设置。保留原账号、进程锁和一次性启动参数。手动组件管理页与向导均在写入前独立检查订阅状态。
+
 ## P7 启动接入
 
 [LauncherHelper](../../../HMCL/src/main/java/org/jackhuang/hmcl/game/LauncherHelper.java) 保留实例、账号和启动选项。真实启动在打开原启动进度窗前进入 [PackStartup](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackStartup.java)，导出脚本沿用原流程。普通实例和其他 Provider 不参与专属更新。只有能识别的订阅记录或待恢复目录进入专属流程。若配置已完全丢失且无事务痕迹，不猜测绑定。

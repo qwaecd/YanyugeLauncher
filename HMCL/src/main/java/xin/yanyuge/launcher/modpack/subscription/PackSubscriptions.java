@@ -162,9 +162,11 @@ public final class PackSubscriptions {
         Publication verified = trust.reverify(candidate);
         synchronized (WRITE_LOCK) {
             Optional<Installed> current = read();
-            if (current.isPresent())
+            if (current.isPresent()) {
                 current.get().publication().checkSuccessor(verified);
-            else if (!Files.notExists(file, LinkOption.NOFOLLOW_LINKS))
+                if (transaction == null && !current.get().publication().manifest().game().equals(verified.manifest().game()))
+                    throw new IOException("Loader change requires a transaction");
+            } else if (!Files.notExists(file, LinkOption.NOFOLLOW_LINKS))
                 throw new IOException("Another modpack already owns this instance");
 
             JsonObject data = new JsonObject();

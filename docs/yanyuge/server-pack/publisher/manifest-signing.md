@@ -14,7 +14,11 @@ P5 在工作锁内先检查未完成事务，按完整 URL 读取并复验历史
 
 `build --target` 在签名前确定最终公开订阅目录。默认目标由 `publish.target` 选择。公开 URL 与存储连接独立，同一 URL 可更换存储。不同 URL 必须分别生成签名产物。构建无需上传凭据，不能写云端。
 
-显式配置 `pack.id`、`name`、`version` 和 `game.minecraft`、`loader`、`loader_version`。不推断实例、不查版本是否已发行。加载器 patch ID 精确匹配 [GameComponentType](../../../../HMCLCore/src/main/java/org/jackhuang/hmcl/game/GameComponentType.java) 的 `legacyfabric`、`fabric`、`forge`、`cleanroom`、`neoforge`、`liteloader`、`quilt`。同一订阅已有发布后，允许修改展示名称和版本，包 ID、Minecraft、加载器类型及版本必须不变，组件变更需新订阅。
+显式配置 `pack.id`、`name`、`version` 和 `game.minecraft`、`loader`、`loader_version`。不推断实例、不查版本是否已发行。加载器 patch ID 精确匹配 [GameComponentType](../../../../HMCLCore/src/main/java/org/jackhuang/hmcl/game/GameComponentType.java) 的 `legacyfabric`、`fabric`、`forge`、`cleanroom`、`neoforge`、`liteloader`、`quilt`。
+
+同一订阅固定包 ID、Minecraft 版本和加载器类型。仅 `neoforge`、`forge`、`fabric` 允许通过 `game.loader_version` 指定不同的精确版本，升级和回退都要使用更高的 `revision`。先发支持换版的启动器及发布工具，再发布换版清单。旧启动器会拒绝将已有实例更新到不同的加载器版本。
+
+历史可以乱序读取。[SignedManifest.compatible](../../../../tools/pack-publisher/publisher-core/src/main/java/cn/qwaecd/publisher/core/SignedManifest.java) 只比较固定身份，构建、发布和事务恢复另行检查序号。验证本地候选时，项目配置仍须精确匹配候选加载器版本。只修改加载器也会生成新清单，`diff` 的 `metadata` 包含 `game.loader.version`，`previousLoaderVersion` 和 `loaderVersion` 给出基线与目标版本。
 
 1. 在私有临时目录构建本目标的完整快照。`manifest.json` 包含完整文件集合，`manifest.json.sig` 为独立签名。每个自托管文件原样复制到 `files/sha256/<前两位>/<完整小写摘要>`，来源为 `http` 加该相对路径。相同内容去重，可复用已核验的旧对象。所有本版自托管内容随目录交付，即使远端已存在。只有上传是增量的。
 2. 按协议显式生成嵌套 `game.loader.type/version`，不反射序列化玩家端展开模型。固定字段顺序，文件按目标路径、ID 稳定排序，来源按配置优先级。紧凑 UTF-8，无 BOM、缩进和末尾换行。省略缺省字段，禁止以 null 代替。清单上限 4 MiB。一次生成原始字节用于签名、落盘和比对。

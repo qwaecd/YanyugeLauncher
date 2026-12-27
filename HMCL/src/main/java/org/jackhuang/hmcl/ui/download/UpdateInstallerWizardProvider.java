@@ -25,6 +25,7 @@ import org.jackhuang.hmcl.util.io.ResponseCodeException;
 import org.jackhuang.hmcl.util.versioning.GameVersionNumber;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import xin.yanyuge.launcher.modpack.subscription.PackComponentAccess;
 
 import java.net.SocketTimeoutException;
 import java.util.ArrayList;
@@ -73,12 +74,15 @@ public final class UpdateInstallerWizardProvider implements WizardProvider {
         }
 
         return dependencyManager.updateInstanceAsync(gameInstance.getId(), publishedInstance -> {
+            var access = PackComponentAccess.read(publishedInstance);
             Task<GameInstanceManifest> update = Task.supplyAsync(publishedInstance::getManifest);
             for (Object value : settings.asStringMap().values()) {
                 if (value instanceof ComponentRemoteVersion remoteVersion) {
+                    access.check(remoteVersion.getComponentType());
                     update = update.thenComposeAsync(manifest ->
                             dependencyManager.installComponentRemoteAsync(publishedInstance, manifest, remoteVersion));
                 } else if (value instanceof RemoveComponentAction removeComponentAction) {
+                    access.check(removeComponentAction.componentType);
                     update = update.thenApplyAsync(manifest ->
                             manifest.removeComponent(removeComponentAction.componentType));
 
@@ -122,7 +126,9 @@ public final class UpdateInstallerWizardProvider implements WizardProvider {
 
     /// Displays an installation failure unless the operation was cancelled.
     public static void alertFailureMessage(Throwable exception, @Nullable Runnable next) {
-        if (exception instanceof LibraryDownloadException) {
+        if (exception instanceof PackComponentAccess.LockedException locked) {
+            Controllers.dialog(locked.notice(), i18n("install.failed"), MessageDialogPane.MessageType.WARNING, next);
+        } else if (exception instanceof LibraryDownloadException) {
             String message = i18n("launch.failed.download_library", ((LibraryDownloadException) exception).getLibrary().name()) + "\n";
             if (exception.getCause() instanceof ResponseCodeException rce) {
                 int responseCode = rce.getResponseCode();

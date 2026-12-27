@@ -24,7 +24,7 @@ import java.util.*;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 import static org.jackhuang.hmcl.addon.LocalAddonManager.DISABLED_EXTENSION;
 
-/// Blocking, read-only three-way comparison. Each invocation inspects only signed paths and their mod variants.
+/// Blocking, read-only comparison of signed paths, their mod variants and managed loader metadata.
 @NotNullByDefault
 public final class PackPlanner {
     /// Canonical isolated run directory.
@@ -61,7 +61,9 @@ public final class PackPlanner {
         for (String path : checkedPaths(instance, installed.manifest(), target.manifest()))
             planner.inspectFile(path);
         planner.indexInstalled(installed.manifest(), previous);
-        return planner.compare(installed, target);
+        var game = installed.manifest().game();
+        return planner.compare(installed, target, PackLoader.supported(game.loader())
+                ? PackMetadata.inspect(instance, game) : null);
     }
 
     /// Resolve the desktop instance without following redirected versions or instance roots.
@@ -164,7 +166,7 @@ public final class PackPlanner {
     }
 
     /// Determine physical destinations first so an enabled/disabled transition can reuse the old bytes.
-    private PackPlan compare(Publication installed, Publication target) throws IOException {
+    private PackPlan compare(Publication installed, Publication target, PackPlan.@Nullable Loader loader) throws IOException {
         var changes = new ArrayList<Change>();
         var nextDisabled = new HashSet<String>();
         var reusable = new HashMap<Content, String>();
@@ -214,7 +216,7 @@ public final class PackPlanner {
             if (!modified || old.policy() == Policy.MANAGED)
                 changes.add(new Change(path, actual, null, null, modified));
         }
-        return new PackPlan(installed, target, changes, new State(initialized, nextDisabled));
+        return new PackPlan(installed, target, changes, new State(initialized, nextDisabled), loader);
     }
 
     /// Only the signed relative path may reach the conflict dialog.

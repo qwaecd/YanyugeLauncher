@@ -1,6 +1,6 @@
 # Agent 操作指南
 
-在项目目录内用 Java 17 运行发行 JAR，以下省略 java -jar pack-publisher-0.1.0.jar。每步检查退出码、success、warnings 和 errors，失败时停止依赖该结果的后续操作。文档不授予联网、签名、部署或生产操作权限。
+在项目目录内用 Java 17 运行发行 JAR，以下省略 java -jar pack-publisher-0.2.0.jar。每步检查退出码、success、warnings 和 errors，失败时停止依赖该结果的后续操作。文档不授予联网、签名、部署或生产操作权限。
 
 1. 先执行 --version、config validate --json，按需用 config show --json 核对目标。配置缺失时仅在获准创建项目后运行 init。不要在命令行、聊天、报告中传递密钥。
 2. scan --offline --json 写入工作报告。联网匹配须已有授权。查看 data.report、阻塞项、可选 ID、未知 JAR、回退及分发许可。修复后重扫，必要时用 --strict。

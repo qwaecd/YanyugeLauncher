@@ -118,6 +118,13 @@ public final class PackUpdate {
 
     /// A single-use HMCL task. The lock covers re-planning, all downloads, commit and rollback.
     public Task<@Nullable Void> apply(DefaultDependencyManager manager, PackPlan plan) {
+        if (plan.needsConfirmation())
+            throw new IllegalStateException("Local loader change requires confirmation");
+        return applyApproved(manager, plan);
+    }
+
+    /// Apply the exact plan approved by the player or accepted by the normal automatic policy.
+    Task<@Nullable Void> applyApproved(DefaultDependencyManager manager, PackPlan plan) {
         manager.validateGameInstance(instance);
         var attempt = new Attempt(plan);
         return Task.composeAsync(() -> attempt.start(manager)).handle((ignored, error) -> {
@@ -166,7 +173,7 @@ public final class PackUpdate {
             }
             if (!requested.equals(plan(requested.target())))
                 throw new IOException("Stale pack plan");
-            if (requested.changes().isEmpty() && requested.installed().equals(requested.target())
+            if (!requested.changesLoader() && requested.changes().isEmpty() && requested.installed().equals(requested.target())
                     && new PackSubscriptions(instance, trust).read().orElseThrow().state().equals(requested.next()))
                 return Task.completed(null);
             var original = Objects.requireNonNull(content(storage.root.resolve("modpack.cfg")));
@@ -189,7 +196,18 @@ public final class PackUpdate {
                     return staged;
                 }));
             }
-            return Task.allOf(tasks).thenComposeAsync(() -> new ApplyFiles(storage, journal, requested));
+            return Task.allOf(tasks).thenComposeAsync(() -> {
+                if (!requested.changesLoader())
+                    return new ApplyFiles(storage, journal, requested);
+                var before = Objects.requireNonNull(requested.loader()).before();
+                var target = requested.target().manifest().game();
+                return PackLoader.prepare(manager, instance, target)
+                        .thenComposeAsync(prepared -> {
+                            var metadata = PackMetadata.stage(storage, instance, before, prepared);
+                            checkpoint.reached("loader-staged", -1);
+                            return new ApplyFiles(storage, journal.withMetadata(metadata), requested);
+                        });
+            });
         }
 
         /// An ordinary failure rolls back immediately. A fatal error leaves the journal for restart.
@@ -253,9 +271,19 @@ public final class PackUpdate {
                 check();
                 require(resolve(storage.root, item.path(), false), item.after());
             }
+            if (journal.metadata() != null) {
+                check();
+                journal.metadata().apply(storage, instance);
+                checkpoint.reached("loader-placed", -1);
+            }
             checkpoint.reached("verified", -1);
             check();
             require(config, journal.original());
+            if (journal.metadata() != null)
+                journal.metadata().verify(storage, instance, requested.target().manifest().game());
+            else if (requested.loader() != null && !requested.loader().equals(
+                    PackMetadata.inspect(instance, requested.target().manifest().game())))
+                throw new IOException("Stale instance manifest");
             new PackSubscriptions(instance, trust).saveInstalled(requested.target(), journal.id(), requested.next());
             checkpoint.reached("committed", -1);
         }
