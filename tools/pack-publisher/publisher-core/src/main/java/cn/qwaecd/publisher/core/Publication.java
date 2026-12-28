@@ -21,6 +21,28 @@ import static java.nio.file.StandardOpenOption.*;
 public record Publication(Path output, Path work, String target, String storage, String destination,
                           String url, @Unmodifiable List<PublicKey> keys, boolean storageOnly,
                           boolean full, int concurrency) {
+    /// 预演与正式执行共用的计划。保留两端原始元数据的摘要，缺失项与半对签名状态可区分。
+    /// 目的地包含本地绝对路径或存储连接信息，调用方只能在进程内比较，不能直接发给浏览器。
+    @NotNullByDefault
+    public record Plan(String target, String destination, String url, boolean storageOnly,
+                       String manifest, String signature, @Nullable String previous, @Nullable String previousSignature,
+                       boolean recovering, @Unmodifiable Set<String> uploads) {
+        /// 不允许确认之后的调用者更改上传集合。
+        public Plan {
+            uploads = Set.copyOf(uploads);
+        }
+    }
+
+    /// 可选的交互入口。回调在执行发布的线程上同步调用。
+    @NotNullByDefault
+    public interface Listener {
+        /// 在第一个对象写入或事务创建之前核对精确计划。抛出异常将中止本次操作。
+        void planned(Plan plan) throws IOException;
+
+        /// 上传只统计已复验对象，阶段没有可靠总数时 total 为零。
+        void progress(String phase, int completed, int total);
+    }
+
     /// 只读操作不触碰锁文件。写入获得锁后重新校验候选。
     public JsonObject run(StorageBackend backend, SnapshotChecks checks, boolean status, boolean dry)
             throws IOException, GeneralSecurityException, InterruptedException {
@@ -30,20 +52,27 @@ public record Publication(Path output, Path work, String target, String storage,
     /// 公开地址校验沿用本次命令的网络策略，存储连接独立配置。
     public JsonObject run(StorageBackend backend, SnapshotChecks checks, boolean status, boolean dry, RemoteOptions options)
             throws IOException, GeneralSecurityException, InterruptedException {
+        return run(backend, checks, status, dry, options, null);
+    }
+
+    /// 交互式发布在持锁复验之后、任何存储写入之前重新计算并核对计划。
+    public JsonObject run(StorageBackend backend, SnapshotChecks checks, boolean status, boolean dry, RemoteOptions options,
+                          @Nullable Listener listener) throws IOException, GeneralSecurityException, InterruptedException {
         if (status || dry)
-            return execute(backend, checks.current, status, true, options);
+            return execute(backend, checks.current, status, true, options, listener);
         ScanPaths.createDirectory(work);
         try (var channel = FileChannel.open(work.resolve("work.lock"), CREATE, WRITE, NOFOLLOW_LINKS);
              @Nullable FileLock lock = channel.tryLock()) {
             if (lock == null)
                 throw new OverlappingFileLockException();
             SnapshotBuilder.verify(output, keys, url, checks.current.raw());
-            return execute(backend, checks.current, false, false, options);
+            return execute(backend, checks.current, false, false, options, listener);
         }
     }
 
     /// 元数据切换是最后一步，任何对象验证失败均不得提交。
-    private JsonObject execute(StorageBackend backend, SignedManifest candidate, boolean status, boolean dry, RemoteOptions options)
+    private JsonObject execute(StorageBackend backend, SignedManifest candidate, boolean status, boolean dry,
+                               RemoteOptions options, @Nullable Listener listener)
             throws IOException, GeneralSecurityException, InterruptedException {
         var history = new PublicationHistory(work, url, keys);
         history.read().check(candidate);
@@ -75,11 +104,13 @@ public record Publication(Path output, Path work, String target, String storage,
             }
         }
         result.addProperty("metadataUnchanged", same);
-        prepare(backend, candidate, result, dry);
+        prepare(backend, candidate, result, dry, initial, pending != null, listener);
         if (dry) {
             result.addProperty("state", "DRY_RUN");
             return result;
         }
+        if (listener != null)
+            listener.progress("storage", 0, 0);
         if (!same && pending == null) {
             requireSame(backend, initial);
             pending = journal.begin(initial);
@@ -100,6 +131,8 @@ public record Publication(Path output, Path work, String target, String storage,
         result.addProperty("state", "STORED");
         result.addProperty("publicVerified", false);
         if (!storageOnly) {
+            if (listener != null)
+                listener.progress("public", 0, 0);
             for (int attempt = 0; attempt < 3; attempt++) {
                 try {
                     RemoteVerification.check(url, candidate, true, options);
@@ -202,7 +235,8 @@ public record Publication(Path output, Path work, String target, String storage,
     }
 
     /// 仅从签名清单生成上传计划。并发任务失败时取消尚未完成的上传并等待资源释放。
-    private void prepare(StorageBackend backend, SignedManifest manifest, JsonObject result, boolean dry)
+    private void prepare(StorageBackend backend, SignedManifest manifest, JsonObject result, boolean dry,
+                         MetadataPair initial, boolean recovering, @Nullable Listener listener)
             throws IOException, GeneralSecurityException, InterruptedException {
         var unique = new HashSet<String>();
         var uploads = new ArrayList<ObjectFile>();
@@ -222,8 +256,18 @@ public record Publication(Path output, Path work, String target, String storage,
         result.addProperty("uploadBytes", uploads.stream().mapToLong(ObjectFile::size).sum());
         result.addProperty("skipObjects", unique.size() - uploads.size());
         result.addProperty("skipBytes", skipped);
+        if (listener != null) {
+            var hashes = new HashSet<String>();
+            uploads.forEach(object -> hashes.add(object.hash()));
+            listener.planned(new Plan(target, destination, url, storageOnly, manifest.hash(),
+                    SignedManifest.digest(manifest.signature()),
+                    initial.raw() == null ? null : SignedManifest.digest(initial.raw()),
+                    initial.signature() == null ? null : SignedManifest.digest(initial.signature()), recovering, hashes));
+        }
         if (dry || uploads.isEmpty())
             return;
+        if (listener != null)
+            listener.progress("upload", 0, uploads.size());
         var pool = Executors.newFixedThreadPool(Math.min(64, concurrency));
         var finished = new ExecutorCompletionService<Boolean>(pool);
         try {
@@ -239,6 +283,8 @@ public record Publication(Path output, Path work, String target, String storage,
                     });
                 }
                 finished.take().get();
+                if (listener != null)
+                    listener.progress("upload", done + 1, uploads.size());
             }
         } catch (ExecutionException e) {
             if (e.getCause() instanceof GeneralSecurityException invalid)

@@ -2,6 +2,8 @@
 
 收到项目交接包时，先从独立可信渠道核对完整 ZIP 的 SHA-256，再按包内 README.md 或 docs commands/handoff 操作。导入成功后跳过 init 和 keygen。
 
+人工操作可以在交接目录或已有项目中运行 java -jar pack-publisher.jar web。自动打开失败时，复制终端显示的本机地址与配对码。完成操作后用「退出工具」关闭服务。功能与参数见 docs commands/web。
+
 新建项目需要 Java 17，在独立项目目录中运行。下列命令均以 java -jar pack-publisher-0.2.0.jar 为前缀。
 
     --version

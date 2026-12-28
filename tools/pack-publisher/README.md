@@ -1,10 +1,20 @@
 # pack-publisher
 
-独立的 Minecraft 整合包发布工具，首期面向 Yanyuge Server Pack v1。支持配置、扫描、平台匹配、签名构建、版本差异、独立复验、本地与 COS 增量发布。只有显式执行 publish 才会写入目标。
+独立的 Minecraft 整合包发布工具，首期面向 Yanyuge Server Pack v1。支持配置、扫描、平台匹配、签名构建、版本差异、独立复验、本地与 COS 增量发布。只有显式执行 `publish` 或在网页预演并确认发布才会写入目标。
+
+## 使用本机界面
+
+成员只需 Java 17 和浏览器。确认收到的工具和项目可信后，在工作目录中运行。随交接包提供的 JAR 名为 `pack-publisher.jar`，自行构建时请使用实际文件名。
+
+```powershell
+java -jar .\pack-publisher.jar web
+```
+
+支持已有项目或新交接包。可在网页选择打包范围、调整模组安装方式、填写版本说明、构建签名包和检查差异。预演后须单独确认发布。失败后保留原项目，读取原签名包并查看状态。操作方法见[团队上手指南](QUICKSTART.md)，完整参数见 `docs commands/web`。配对码仅限本人使用，完成后在页面退出。
 
 ## 构建和测试
 
-在本目录使用 JDK 17。首次构建需要下载 Gradle 9.9.3、插件及 Maven 依赖。测试使用临时项目，无需 HMCL、游戏实例、网络服务或凭据。
+在本目录使用 JDK 17、Node.js 22.18+（22.x）或 24.12+ 和 npm。首次构建需要下载 Gradle 9.9.3、插件、Maven 和 npm 依赖。独立构建根据 `webui/package-lock.json` 执行 `npm ci`，检查 TypeScript 后用 Vite 生成静态资源。`check` 同时执行 Java 与前端测试。测试使用临时项目和本机回环服务，无需 HMCL、游戏实例、外网或真实凭据。
 
 ```powershell
 .\gradlew.bat clean build

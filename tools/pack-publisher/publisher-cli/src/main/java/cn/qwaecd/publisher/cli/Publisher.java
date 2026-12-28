@@ -6,7 +6,6 @@ import org.jetbrains.annotations.Unmodifiable;
 
 import cn.qwaecd.publisher.core.HandoffArchive;
 import cn.qwaecd.publisher.core.RemoteFailure;
-import cn.qwaecd.publisher.core.RemoteOptions;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
@@ -36,7 +35,7 @@ import java.util.StringJoiner;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/// 默认非交互命令入口。项目交接可在独立终端隐藏输入口令。
+/// 默认非交互命令入口。项目交接支持终端隐藏输入，web 显式启动本机界面。
 @NotNullByDefault
 public final class Publisher {
     /// 业务结果保留失败时的空 data。
@@ -61,7 +60,7 @@ public final class Publisher {
             "index", "quick-start", "config", "filters", "mods", "sources", "signing", "storage/local", "storage/cos",
             "publishing", "recovery", "commands/publish", "commands/status", "commands/inspect",
             "agent-guide", "commands/init", "commands/config", "commands/scan", "commands/build", "commands/keygen",
-            "commands/handoff", "commands/verify", "commands/diff", "config-schema", "json");
+            "commands/handoff", "commands/verify", "commands/diff", "commands/web", "config-schema", "json");
 
     /// 计时起点。
     private final long start = System.nanoTime();
@@ -113,9 +112,10 @@ public final class Publisher {
                 .parameterListHeading("参数：%n").synopsisSubcommandLabel("命令")
                 .abbreviateSynopsis(true);
         spec.addOption(OptionSpec.builder("--help", "-h").usageHelp(true).description("显示帮助").build());
-        spec.addOption(OptionSpec.builder("--json").description("输出单个 JSON 文档").build());
-        spec.addOption(OptionSpec.builder("--strict").description("将业务警告升级为失败").build());
-        spec.addOption(OptionSpec.builder("--quiet").description("隐藏普通进度").build());
+        boolean web = name.equals("web");
+        spec.addOption(OptionSpec.builder("--json").hidden(web).description("输出单个 JSON 文档").build());
+        spec.addOption(OptionSpec.builder("--strict").hidden(web).description("将业务警告升级为失败").build());
+        spec.addOption(OptionSpec.builder("--quiet").hidden(web).description("隐藏普通进度").build());
         spec.addOption(OptionSpec.builder("--verbose").description("显示操作过程").build());
         spec.addOption(OptionSpec.builder("--debug").description("增加脱敏诊断").build());
         spec.addOption(OptionSpec.builder("--no-color").description("关闭颜色").build());
@@ -154,6 +154,16 @@ public final class Publisher {
         proxyOption(root);
         root.addOption(OptionSpec.builder("--version").description("显示工具版本").build());
         root.addSubcommand("init", spec("init", "创建项目模板，不覆盖已有文件"));
+        CommandSpec web = spec("web", "启动本机发布界面，使用浏览器操作。仅供本人使用，不要转发配对码");
+        web.addOption(OptionSpec.builder("--no-open").description("仅显示本机地址和配对码，不自动打开浏览器").build());
+        web.addOption(OptionSpec.builder("--input").type(String.class).paramLabel("<交接包>")
+                .description("可导入的交接包，默认 project.zip").build());
+        web.addOption(OptionSpec.builder("--output").type(String.class).paramLabel("<新目录>")
+                .description("交接项目的新目录，默认在交接包旁创建 project，不覆盖已有目录").build());
+        web.addOption(OptionSpec.builder("--target").type(String.class).paramLabel("<目标>")
+                .description("首次打开项目时选择的目标").build());
+        proxyOption(web);
+        root.addSubcommand("web", web);
         CommandSpec scan = spec("scan", "扫描、按配置匹配平台来源并写入逐文件报告");
         scan.addOption(OptionSpec.builder("--input").type(String.class).paramLabel("<目录>").description("覆盖输入目录").build());
         scan.addOption(OptionSpec.builder("--offline").description("禁止联网，允许复用来源缓存").build());
@@ -269,7 +279,7 @@ public final class Publisher {
                 err.println("调试：命令 " + command + "，已启用输出脱敏");
             @Nullable InetSocketAddress proxy = null;
             if (flags.containsKey("--proxy")) {
-                if (!List.of("scan", "build", "verify", "publish", "status").contains(command))
+                if (!List.of("scan", "build", "verify", "publish", "status", "web").contains(command))
                     return invalid();
                 try {
                     proxy = proxyAddress(flags.get("--proxy"));
@@ -288,6 +298,19 @@ public final class Publisher {
             }
             if (cli.getParseResult().hasMatchedOption("--version"))
                 return invalid();
+            if (command.equals("web")) {
+                if (json || flags.containsKey("--strict") || flags.containsKey("--quiet"))
+                    return finish(2, "INVALID_ARGUMENT", null, List.of("web 是本机交互界面，不支持 --json、--strict 或 --quiet"));
+                try (var server = new WebServer(new WebFlow(flags, proxy))) {
+                    server.serve(out, flags.containsKey("--no-open"));
+                    return 0;
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return finish(130, "INTERRUPTED", null, List.of("本机发布界面已停止"));
+                } catch (IOException | SecurityException e) {
+                    return finish(1, "WEB_START_FAILED", null, List.of("无法启动本机发布界面，请检查本机回环网络和运行权限"));
+                }
+            }
             if (command.equals("handoff"))
                 return invalid();
             if (command.equals("handoff export") || command.equals("handoff import"))
@@ -352,12 +375,8 @@ public final class Publisher {
                 config.errors.add("严格模式不允许上述警告");
             if (!config.errors.isEmpty())
                 return finish(3, "CONFIG_INVALID", null, config.errors);
-            if (checking) {
-                var verify = result.getAsJsonObject("verify");
-                var options = new RemoteOptions(verify.get("connect_timeout_seconds").getAsInt(),
-                        verify.get("request_timeout_seconds").getAsInt(), verify.get("read_timeout_seconds").getAsInt(), proxy);
-                return check(file, result, config, flags.containsKey("--remote"), flags.containsKey("--dry-run"), options);
-            }
+            if (checking)
+                return check(file, result, config, flags.containsKey("--remote"), flags.containsKey("--dry-run"), proxy);
             if (command.equals("scan") || command.equals("build"))
                 return scan(file, result, flags, proxy);
             return success(command.equals("config show") ? Configuration.display(result) : Map.of("valid", true));
@@ -373,24 +392,25 @@ public final class Publisher {
     }
 
     /// 对已落盘的产物独立校验，完全绕过扫描、密钥环境变量和报告写入。
-    private int check(Path file, JsonObject config, Configuration connections, boolean remote, boolean dry, RemoteOptions options) {
+    private int check(Path file, JsonObject config, Configuration connections, boolean remote, boolean dry,
+                      @Nullable InetSocketAddress proxy) {
         try {
-            Path base = Objects.requireNonNull(file.getParent());
-            String name = config.getAsJsonObject("publish").get("target").getAsString();
-            JsonObject target = config.getAsJsonObject("targets").getAsJsonObject(name);
-            Path output = base.resolve(config.getAsJsonObject("output").get("directory").getAsString()).resolve(name).normalize();
-            List<java.security.PublicKey> keys = new ArrayList<>();
-            for (var entry : config.getAsJsonObject("signing").getAsJsonArray("trusted_public_keys"))
-                keys.add(cn.qwaecd.publisher.core.PackKeys.trusted(base.resolve(entry.getAsString()).normalize()));
-            var game = config.getAsJsonObject("game");
-            var checks = new cn.qwaecd.publisher.core.SnapshotChecks(output, base.resolve(".publisher"),
-                    target.get("public_url").getAsString(), keys, config.getAsJsonObject("pack").get("id").getAsString(),
-                    game.get("minecraft").getAsString(), game.get("loader").getAsString(), game.get("loader_version").getAsString());
+            var target = new ReleaseTarget(file, config);
+            var checks = target.checks();
             if (command.equals("diff"))
-                return success(checks.diff(target.get("verification").getAsString().equals("storage")));
-            if (command.equals("publish") || command.equals("status"))
-                return publish(base, output, name, config, target, connections, keys, checks, dry, options);
-            return success(checks.verify(remote, options));
+                return success(checks.diff(target.storageOnly));
+            var options = target.options(proxy);
+            if (command.equals("verify"))
+                return success(checks.verify(remote, options));
+            var data = target.publish(connections, checks, command.equals("status"), dry, options, null);
+            if (data.has("publicPending")) {
+                String detail = data.has("publicError") ? data.getAsJsonObject("publicError").get("message").getAsString()
+                        : "公开复验未通过";
+                return finish(10, "PUBLIC_PENDING", data, List.of("已存储。" + detail + "。检查公开目录后重试同一产物"));
+            }
+            return success(data);
+        } catch (ReleaseTarget.Failure e) {
+            return finish(e.exit, e.code, null, List.of(Objects.requireNonNull(e.getMessage())));
         } catch (RemoteFailure.Unavailable e) {
             return finish(8, "REMOTE_UNAVAILABLE", null, List.of(e.getMessage()), e.failure);
         } catch (RemoteFailure.Mismatch e) {
@@ -402,61 +422,6 @@ public final class Publisher {
             return finish(130, "INTERRUPTED", null, List.of("检查已中断"));
         } catch (IOException | java.security.GeneralSecurityException | SecurityException e) {
             return finish(6, "VERIFICATION_FAILED", null, List.of("请核对签名、公钥、订阅目录、历史和文件完整性"));
-        }
-    }
-
-    /// 按选择的目标建立连接，私钥及平台配置不参与存储操作。
-    private int publish(Path base, Path output, String name, JsonObject config, JsonObject target, Configuration connections,
-                        List<java.security.PublicKey> keys, cn.qwaecd.publisher.core.SnapshotChecks checks, boolean dry,
-                        RemoteOptions options)
-            throws InterruptedException, java.security.GeneralSecurityException, cn.qwaecd.publisher.core.VersionConflict {
-        String storage = target.get("storage").getAsString();
-        var connection = config.getAsJsonObject("storage").getAsJsonObject(storage);
-        var upload = config.getAsJsonObject("upload");
-        String prefix = target.get("prefix").getAsString();
-        try {
-            cn.qwaecd.publisher.core.StorageBackend backend;
-            String destination;
-            if (connection.get("type").getAsString().equals("local")) {
-                Path root = base.resolve(connection.get("root").getAsString()).normalize();
-                Path site = root.resolve(prefix).normalize();
-                for (Path protectedPath : List.of(output.getParent(), base.resolve(".publisher"),
-                        base.resolve(config.getAsJsonObject("input").get("root").getAsString()).normalize()))
-                    if (site.startsWith(protectedPath) || protectedPath.startsWith(site))
-                        return finish(3, "STORAGE_OVERLAP", null, List.of("发布目录必须独立于输入、产物和工作目录"));
-                backend = new cn.qwaecd.publisher.storage.LocalStorage(root, prefix);
-                destination = "local:" + site;
-            } else {
-                String bucket = connection.get("bucket").getAsString();
-                String region = connection.get("region").getAsString();
-                backend = cn.qwaecd.publisher.storage.CosStorage.open(bucket, region, prefix, connections.cosCredentials(storage),
-                        upload.get("connect_timeout_seconds").getAsInt(), upload.get("request_timeout_seconds").getAsInt(),
-                        upload.get("max_retries").getAsInt(), upload.get("cache_max_age_seconds").getAsInt(), options.proxy());
-                destination = "cos:" + region + "/" + bucket + "/" + prefix;
-            }
-            try (backend) {
-                var service = new cn.qwaecd.publisher.core.Publication(output, base.resolve(".publisher"), name,
-                        storage, storage + ":" + destination, target.get("public_url").getAsString(), List.copyOf(keys),
-                        target.get("verification").getAsString().equals("storage"),
-                        upload.get("verification").getAsString().equals("full"), upload.get("concurrency").getAsInt());
-                var data = service.run(backend, checks, command.equals("status"), dry, options);
-                if (data.has("publicPending")) {
-                    String detail = data.has("publicError") ? data.getAsJsonObject("publicError").get("message").getAsString()
-                            : "公开复验未通过";
-                    return finish(10, "PUBLIC_PENDING", data, List.of("已存储。" + detail + "。检查公开目录后重试同一产物"));
-                }
-                return success(data);
-            }
-        } catch (cn.qwaecd.publisher.core.VersionConflict e) {
-            throw e;
-        } catch (java.nio.channels.OverlappingFileLockException e) {
-            return finish(12, "WORK_LOCKED", null, List.of("工作目录已被占用"));
-        } catch (java.nio.file.AccessDeniedException e) {
-            return finish(9, "STORAGE_DENIED", null, List.of("检查存储凭据和访问权限"));
-        } catch (IllegalArgumentException e) {
-            return finish(3, "INVALID_STORAGE", null, List.of("检查前缀、桶名和地域"));
-        } catch (IOException e) {
-            return finish(8, "STORAGE_IO", null, List.of("存储或事务读写失败，请检查连接、目录和未完成事务"));
         }
     }
 

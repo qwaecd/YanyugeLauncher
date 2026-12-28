@@ -11,7 +11,15 @@
    if ((Get-FileHash -LiteralPath .\team.zip -Algorithm SHA256).Hash -ne $expected) { throw '交接包摘要不符' }
    ```
 
-2. 将外层 ZIP 解压到新的受保护目录，在包含 `pack-publisher.jar`、`README.md` 和 `project.zip` 的目录打开 PowerShell。保留加密的 `project.zip`，由以下命令读取。按提示输入口令，输入时不回显。
+2. 将外层 ZIP 解压到新的受保护目录，在包含 `pack-publisher.jar`、`README.md` 和 `project.zip` 的目录打开 PowerShell。保留加密的 `project.zip`。推荐运行下面一条命令打开浏览器。
+
+   ```powershell
+   java -jar .\pack-publisher.jar web
+   ```
+
+   保留终端，选择「导入交接包」，输入交接人另行提供的口令。连接本机页面时如需配对，请用终端当次显示的配对码，不要发给他人。导入后保护整个项目目录。以后打开「已有项目」即可继续。网页中按步骤打包、预演、单独确认发布，完成后点「退出工具」。如需恢复，请先读取原签名包并查看状态。使用网页时跳过下方命令行操作。
+
+   如选择命令行导入，按提示输入口令，输入时不回显。
 
    ```powershell
    java -jar .\pack-publisher.jar handoff import

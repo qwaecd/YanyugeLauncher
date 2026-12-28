@@ -4,6 +4,8 @@
 
 **CLI P0–P8 已实施。** [独立工程](../../../tools/pack-publisher/README.md)支持配置、扫描、密钥生成、签名构建、平台匹配、缓存、版本管理、独立 verify 和 diff。玩家端已通过独立 JAR 回环验收。`inspect`、`publish`、`status` 已接入。本地目录、COS 存储、事务恢复和回环公开复验已验证。开发桶已验证匿名读取和 STORED 到 PUBLISHED 的同序号复验。详见[实施计划](publisher/implementation-plan.md)。
 
+**人工发布可使用[本机 WebUI](publisher/webui.md)。** 在已有项目或解压后的交接目录中执行 `java -jar pack-publisher.jar web`。单个 JAR 已包含前端资源，支持交接导入、文件选择、签名构建、版本差异、只读预演、确认发布与恢复。自动化继续使用原子命令和 `--json`。[静态原型](publisher/webui/PRODUCT.md)仅供演示。
+
 ## 从输入到发布
 
 [COS 凭据](publisher/storage.md#cos-凭据来源)可直接写在 `publisher.toml` 或 `publish.storage_config` 引用的文件中，也可继续引用环境变量。每个连接独立选择一种方式。

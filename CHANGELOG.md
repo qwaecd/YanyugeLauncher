@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- 独立整合包发布工具新增[本机 WebUI](docs/yanyuge/server-pack/publisher/webui.md)。运行 `java -jar pack-publisher.jar web`，可在浏览器接手项目、选择文件与可停用模组、打包签名、核对差异、预演、确认发布及恢复原包。保留原命令行入口，玩家端协议和 HMCL 构建不变。
 - 整合包发布 CLI 改用[项目交接包](tools/pack-publisher/README.md#交接发布项目)。授权成员可用一份 ZIP 接手指定目标的配置、可编辑输入、签名密钥、存储凭据和发布历史。移除旧的密钥导入导出命令。
 
 - 启动器开发版和 CI 构建的基础版本升至 `0.3.0`，配套整合包发布工具升至 `0.2.0`。

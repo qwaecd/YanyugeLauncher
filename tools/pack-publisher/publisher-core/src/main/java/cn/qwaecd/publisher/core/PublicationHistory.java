@@ -62,6 +62,26 @@ public final class PublicationHistory {
         key = SignedManifest.digest(url.getBytes(UTF_8));
     }
 
+    /// 本机该订阅最新已用序号，零表示没有可信历史。事务存在时仍须在实际操作中重新验证归属。
+    @NotNullByDefault
+    public record Summary(long revision, @Nullable String version, @Nullable State state, boolean pending) {
+    }
+
+    /// 只读提示，不推断远端状态，也不授予覆盖或恢复权限。
+    public Summary summary(String target) throws IOException, GeneralSecurityException {
+        boolean pending = false;
+        try {
+            checkTransactions(target);
+        } catch (VersionConflict conflict) {
+            pending = true;
+        }
+        var baseline = read();
+        @Nullable SignedManifest used = baseline.used();
+        return used == null ? new Summary(0, null, null, pending)
+                : new Summary(used.revision(), used.json().get("version").getAsString(),
+                used == baseline.published() ? State.PUBLISHED : State.STORED, pending);
+    }
+
     /// 必须在工作锁内检查。无法识别的未完成事务按可能涉及本目标处理。
     void checkTransactions(String target) throws IOException {
         Path root = work.resolve("transactions");

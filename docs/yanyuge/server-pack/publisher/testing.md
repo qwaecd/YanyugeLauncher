@@ -8,6 +8,7 @@
 
 | 模块 | 必测内容 |
 |---|---|
+| 本机 WebUI | [独立 JAR 测试](../../../../tools/pack-publisher/publisher-cli/src/test/java/cn/qwaecd/publisher/cli/WebServerTest.java)覆盖回环请求、配对、连续拒绝与重连、交接、选取、并发构建、产物变化、预演、显式确认、只写入签名后的恢复与公开复验。`:publisher-cli:testWeb` 运行[文件选择、差异与分页测试](../../../../tools/pack-publisher/webui/test/files.test.mjs)和[恢复判断测试](../../../../tools/pack-publisher/webui/test/outcome.test.mjs)。手工检查见[WebUI](webui.md#验证与维护) |
 | core | 包含排除、链接、路径冲突、受保护数据和工作目录。动态生成五种格式的 JAR，覆盖多 ID、冲突、重复、嵌套、禁用、损坏 ZIP、缺元数据与读失败。断言降级、策略、摘要、缓存失效及构建失败保留旧产物 |
 | source | 本地模拟 Modrinth SHA-1、同版多文件、CurseForge 指纹、无直链、错误摘要或长度、404/429/500、超时及无效 JSON。验证单平台、双命中、缺 Key、强制本地、过期、刷新、离线和逐文件回退 |
 | storage | 共用存储契约、实际临时目录、模拟 COS SDK 请求参数、对象元数据、流式及分块上传、条件能力、错误重试和权限失败。使用等长错误内容验证完整校验 |

@@ -6,7 +6,7 @@
 
 `tools/pack-publisher/` 是同仓库的通用 Minecraft 整合包发布工具，首期只写 Yanyuge Server Pack v1。工程名 `pack-publisher`，Gradle group 为 `cn.qwaecd`，根包 `cn.qwaecd.publisher`，逻辑命令名 `publisher`。服务器名称、包 ID、域名和凭据由项目提供。
 
-选择实用版 MVP。支持从扫描到版本历史、来源缓存、完整构建、签名、校验、增量上传和恢复。Q69–Q71 最终将 HTTP 上传移出范围。仅项目交接支持终端隐藏输入口令，详见[命令契约](commands.md)。不提供菜单、GUI 或一键构建并发布命令。暂不实现远端历史管理、一键回退、自动清理旧对象或动态插件。
+支持从扫描到版本历史、来源缓存、完整构建、签名、校验、增量上传和恢复。Q69–Q71 最终将 HTTP 上传移出范围。仅项目交接支持终端隐藏输入口令。后续增加了按需启动的[本机 WebUI](webui.md)，原有[命令](commands.md)仍可单独运行。构建与发布保持分离。暂不实现远端历史管理、一键回退、自动清理旧对象或动态插件。
 
 独立 Gradle Kotlin DSL 工程自带 Wrapper、settings 和版本管理，不注册到 HMCL 根工程。Java 17 编译及运行基线，遵守 [AGENTS.md](../../../../AGENTS.md)。正式代码和工具自身测试均不依赖 HMCL、HMCLCore、JavaFX 或启动器实例。玩家端通过文件协议消费产物。构建仅发行包含运行依赖和中文文档的单个可执行 Fat JAR。运维人员可使用该 JAR 在本地导出私有项目交接包，构建和发行流程不生成交接包。
 
@@ -15,7 +15,8 @@
 | `publisher-core` | 无其他工程模块依赖。定义业务模型、接口、扫描与策略、构建、签名、校验、版本及发布编排 |
 | `publisher-source` | 依赖 core。Modrinth、CurseForge 查询和响应适配 |
 | `publisher-storage` | 依赖 core。本地目录、COS SDK 适配和存储工厂 |
-| `publisher-cli` | 依赖以上三个模块。Picocli 入口、项目配置解析、依赖组装、输出、退出码与内置文档 |
+| `publisher-cli` | 依赖以上三个模块。Picocli 入口、项目配置解析、依赖组装、输出、退出码、内置文档及 JDK HttpServer 本机会话 |
+| `webui/` | React、TypeScript、Vite、CSS Modules。独立工具构建时由 `publisher-cli` 打包到 JAR。运行时从同源加载，前端不直接读磁盘或连接存储 |
 
 使用 Tomlj 解析 TOML，Gson 处理 JSON，JDK HttpClient 访问 HTTP 服务，NIO 与 ZipFile 读取文件，MessageDigest 计算摘要，JDK Ed25519 签名。COS 使用腾讯云官方 Java SDK。测试用 JUnit 5，注解用 JetBrains Annotations。由独立构建管理兼容版本。
 

@@ -30,7 +30,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Consumer;
 
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 import static java.nio.file.StandardOpenOption.*;
@@ -38,6 +37,23 @@ import static java.nio.file.StandardOpenOption.*;
 /// 将已校验配置转换为扫描请求，在私有工作目录锁内生成报告。
 @NotNullByDefault
 final class ScanCommand {
+    /// 扫描调用侧可在完整复查之后、查询外部来源之前否决过期的文件选择。
+    @NotNullByDefault
+    @FunctionalInterface
+    interface Progress extends java.util.function.Consumer<String> {
+        /// 在工作锁内复核本次扫描。普通命令无需与页面选择比较。
+        default void reviewed(ScanResult scan) throws IOException, GeneralSecurityException {
+        }
+
+        /// 仅报告实际参与匹配的模组数量及当前路径。命令行沿用原扫描输出。
+        default void resolving(String path, int completed, int total) {
+        }
+
+        /// 平台来源已确定，开始本地构建和验签。
+        default void signing() {
+        }
+    }
+
     /// 省略不存在的身份字段，尤其是降级的 JAR。
     private static final Gson GSON = new Gson();
 
@@ -143,7 +159,7 @@ final class ScanCommand {
     }
 
     /// 工作目录被占用时立即返回空值；输入树内不创建报告或锁。
-    @Nullable JsonObject run(Consumer<String> progress, List<String> warnings, List<String> errors,
+    @Nullable JsonObject run(Progress progress, List<String> warnings, List<String> errors,
                              boolean strict, boolean details) throws IOException, GeneralSecurityException, InterruptedException {
         if (work.startsWith(request.root()) || request.root().startsWith(work))
             throw new IOException();
@@ -160,22 +176,24 @@ final class ScanCommand {
     }
 
     /// 快速模式下复制发现摘要不符时，仅以完整读取方式重试一次。
-    private JsonObject execute(Consumer<String> progress, List<String> warnings, List<String> errors,
+    private JsonObject execute(Progress progress, List<String> warnings, List<String> errors,
                                boolean strict, boolean details, boolean fast)
             throws IOException, GeneralSecurityException, InterruptedException {
         Path cachePath = work.resolve("cache");
         var cache = new ScanCache(cachePath, fast);
         var result = PackScanner.scan(request, progress, cache);
+        progress.reviewed(result);
         var selection = new SourceSelection(config.getAsJsonObject("sources"), flags, cachePath, proxy);
         result.warnings().forEach(w -> warnings.add(message(w)));
         result.errors().forEach(e -> errors.add(message(e)));
-        selection.resolve(request.root(), result, warnings, errors);
+        selection.resolve(request.root(), result, warnings, errors, progress);
         if (fast)
             warnings.add("快速模式可能漏检同大小且修改时间相同的外部文件变化");
         if (strict && !warnings.isEmpty())
             errors.add("严格模式不允许扫描警告");
         JsonObject data = new JsonObject();
         if (build && errors.isEmpty()) {
+            progress.signing();
             try {
                 build(result, data, selection.links);
             } catch (IOException e) {
@@ -230,7 +248,7 @@ final class ScanCommand {
     }
 
     /// 保留原因码及安全上下文，核心不依赖中文提示。
-    private static String message(String diagnostic) {
+    static String message(String diagnostic) {
         String code = diagnostic.split(" ", 2)[0];
         String label = switch (code) {
             case "PRIVATE" -> "受保护的私有路径";

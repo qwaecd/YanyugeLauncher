@@ -1,0 +1,135 @@
+// 仅包含页面所需的视图字段。版本序号始终以十进制文本传递。
+export interface Project {
+  id: string
+  name: string
+  version: string
+  revision: string
+  hasNotes: boolean
+  game: { minecraft: string; loader: string; loader_version: string }
+  target: string
+  targets: string[]
+  storageOnly: boolean
+  destination: string
+  url: string
+  canBuild: boolean
+  hasOutput: boolean
+  history: { revision: string; version?: string; state?: 'PUBLISHED' | 'STORED'; pending: boolean }
+  warnings: string[]
+}
+
+export interface Entry {
+  path: string
+  status: 'candidate' | 'excluded' | 'blocked'
+  reason: string
+  size?: number
+  policy?: string
+  required?: boolean
+  modIds?: string[]
+}
+
+export interface Scan {
+  id: string
+  files: Entry[]
+  warnings: string[]
+  errors: string[]
+}
+
+export interface SignedFile {
+  path: string
+  kind: string
+  policy: string
+  required?: boolean
+  providers: string[]
+  sha256: string
+  size: number
+  changed?: string[]
+}
+
+export interface Candidate {
+  name: string
+  version: string
+  revision: string
+  manifestSha256: string
+  notes?: string
+  unchanged: boolean
+  baseline: 'NONE' | 'STORED' | 'PUBLISHED'
+  previousRevision?: string
+  previousVersion?: string
+  previousLoader?: string
+  metadata: string[]
+  removed: string[]
+  files: SignedFile[]
+}
+
+interface Publication {
+  target: string
+  version: string
+  revision: string
+  storageRevision?: string
+  metadataUnchanged: boolean
+  uploadBytes: number
+  uploadObjects: number
+  skipBytes: number
+  skipObjects: number
+  recovering: boolean
+}
+
+export interface Plan extends Publication {
+  state: 'DRY_RUN'
+  confirm: string
+  uploads: string[]
+}
+
+export interface Result extends Publication {
+  state: 'STORED' | 'PUBLISHED'
+  publicPending?: boolean
+  publicError?: { message: string }
+}
+
+export interface Status {
+  pendingTransaction: boolean
+  storageState: string
+  storageVersion?: string
+  storageRevision?: string
+  publicState: string
+  publicVersion?: string
+  publicRevision?: string
+  publicError?: { message: string }
+}
+
+export type Page = 'home' | 'review' | 'built' | 'preview' | 'result'
+
+export interface View {
+  page: Page
+  desktop: boolean
+  proxy: boolean
+  config?: string
+  archive?: string
+  preferArchive?: boolean
+  occupied: boolean
+  output: string
+  project?: Project
+  notice?: string
+  fingerprint?: string
+  scan?: Scan
+  warnings?: string[]
+  candidate?: Candidate
+  plan?: Plan
+  status?: Status
+  result?: Result
+  verified?: number
+  error?: { code: string; message: string }
+  releaseError?: { code: string; message: string }
+}
+
+export interface Task {
+  phase: string
+  canCancel?: boolean
+  completed: number
+  total: number
+  detail: string
+}
+
+export type Action = 'choose-project' | 'choose-archive' | 'home' | 'open' | 'import' | 'folder' | 'scan' | 'review' | 'built'
+  | 'choose-output' | 'build' | 'candidate' | 'preview' | 'publish' | 'status' | 'verify' | 'stop'
+export type Run = (action: Action, fields?: Record<string, unknown>) => Promise<void>

@@ -3,7 +3,8 @@
 烟雨阁启动器沿用 HMCL 的操作方式。玩家打开首页时能辨认品牌、看清当前实例并启动游戏。
 进入账号、设置或实例管理后，仍能按熟悉的方式完成任务。
 
-本文是官网仓库 `vibe/design-system/YANYUGE-DESIGN.md` 的桌面端适配约定。
+本文是[烟雨阁设计规范](YANYUGE-DESIGN.md)的桌面端适配约定。
+母规范副本来自官网仓库 `vibe/design-system/YANYUGE-DESIGN.md`，同步时按原文替换。发布工具 WebUI 直接参考母规范。
 以母规范 01–04 的构图、色彩、层级和交互原则为基础，05–14 按任务选用。
 下列规则用于设计和评审。已接入的代码以[上游修改清单](upstream-changes.md)和[变更记录](../../CHANGELOG.md)为准。
 

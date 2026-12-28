@@ -2,6 +2,8 @@
 
 ## 0.2.0（未发布）
 
+- 新增 `web` 本机界面。随 JAR 离线加载，支持项目交接、筛选文件、调整模组安装方式、打包签名、核对差异、预演、确认发布与恢复。执行前复查输入、原产物和发布计划，保留原 CLI 用法及 JSON 格式。源码构建新增 Node.js 与 npm，运行仍只需 Java 17，使用界面另需浏览器。
+
 - 用 [`handoff export` 和 `handoff import`](README.md#交接发布项目) 取代 `key export` 和 `key import`，不再导入旧密钥包。新交接包附带可执行 JAR 和使用说明，加密保存单个目标的项目配置、扫描输入、签名密钥、实际存储凭据和订阅历史。保留 `keygen`。
 
 - 同一订阅支持 NeoForge、Forge、Fabric 升降级。包 ID、Minecraft 版本和加载器类型保持固定，换版须使用更高发布序号。`diff` 显示新旧加载器版本及 `game.loader.version` 变更。

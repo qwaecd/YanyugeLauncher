@@ -14,10 +14,11 @@ P5 已实现 `build --allow-unchanged`、`verify [--remote]` 和 `diff`。两个
 
 P6–P8 支持 `inspect <目录> [--public-key <文件> --public-url <目录地址>]`，两项验签参数必须同时出现或同时省略。publish、status 与 verify 共用目标和输出覆盖参数，要求本地候选及可信公钥。status 成功表示查询完成，需单独检查 storageState、publicState、pendingTransaction。publish --dry-run 只读，正式发布返回 STORED 或 PUBLISHED。退出 10 时保留 data 和 publicPending。
 
-以下是 `java -jar pack-publisher-0.2.0.jar <命令>` 接口。无参数显示中文帮助，支持根及子命令 `--help`、根 `--version`。不弹窗，仅项目交接可提示输入口令。参数缺失或歧义明确失败。每项外部写入须由对应命令显式触发。
+以下是 `java -jar pack-publisher-0.2.0.jar <命令>` 接口。无参数显示中文帮助，支持根及子命令 `--help`、根 `--version`。仅显式运行 `web` 才会启动浏览器，项目交接可提示输入口令。参数缺失或歧义明确失败。每项外部写入须由对应操作显式触发。
 
 | 命令 | 行为与边界 |
 |---|---|
+| `web [--no-open] [--config <文件>] [--input <交接包>] [--output <新目录>] [--target <目标>] [--proxy <地址>]` | [本机交互界面](webui.md)，监听回环随机端口。`--no-open` 不自动打开浏览器。`--input` 与 `--output` 仅用于交接。拒绝 `--json`、`--strict` 与 `--quiet`。正常关闭返回 0，启动失败返回 1，任务结果在页面内显示 |
 | `init` | 生成 `publisher.toml` 项目模板 |
 | `config validate` | 只检查语法、字段、类型及规则冲突 |
 | `config show` | 显示合并默认值和参数后的脱敏配置。两个 config 命令均不联网、不验证真实凭据、不改配置，无 set/delete |
