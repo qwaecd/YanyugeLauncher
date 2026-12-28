@@ -1,5 +1,6 @@
 package cn.qwaecd.publisher.core;
 
+import com.google.gson.JsonObject;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Unmodifiable;
@@ -26,6 +27,26 @@ public record ScanResult(@Unmodifiable List<Entry> files, @Unmodifiable List<Str
         public Entry {
             if (modIds != null)
                 modIds = List.copyOf(modIds);
+        }
+
+        /// 比较扫描可观察的文件及分发策略，不把来源匹配当作输入文件变动。
+        boolean matches(JsonObject file) {
+            return file.get("path").getAsString().equals(path)
+                    && file.get("sha256").getAsString().equals(sha256) && samePolicy(file);
+        }
+
+        /// 本地只改动内容时，仍要沿用上次明确选定的分发策略。
+        boolean samePolicy(JsonObject file) {
+            return file.get("kind").getAsString().equals(kind)
+                    && file.get("policy").getAsString().equals(policy)
+                    && sameModIds(file) && (required == null ? !file.has("required") : file.has("required")
+                    && file.get("required").getAsBoolean() == required);
+        }
+
+        /// 模组身份必须由当前输入的真实文件解析得到，不能通过采用团队的分发设置伪造。
+        boolean sameModIds(JsonObject file) {
+            return modIds == null ? !file.has("modIds") : file.has("modIds")
+                    && file.getAsJsonArray("modIds").asList().stream().map(id -> id.getAsString()).toList().equals(modIds);
         }
     }
 }

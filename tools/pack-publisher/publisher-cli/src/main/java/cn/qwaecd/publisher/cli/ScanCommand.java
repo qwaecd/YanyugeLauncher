@@ -59,6 +59,8 @@ final class ScanCommand {
 
     /// 工作目录相对于配置文件所在地。
     private final Path work;
+    /// 与本地输入关联的上一次有效选择。
+    private final ProjectSettings settings;
     /// 核心扫描参数，不传入任何凭据。
     private final ScanRequest request;
     /// 私钥引用只解析一次，扫描保护和实际签名、交接使用同一路径。
@@ -90,6 +92,13 @@ final class ScanCommand {
 
     /// 解析相对路径，私钥只记录保护位置，不读取内容。
     ScanCommand(Path file, JsonObject config, boolean build, Set<String> flags, @Nullable InetSocketAddress proxy) {
+        this(file, config, build, flags, proxy, new ProjectSettings());
+    }
+
+    /// 复用已经核对的项目设置，构建期间不再打开配置。
+    ScanCommand(Path file, JsonObject config, boolean build, Set<String> flags, @Nullable InetSocketAddress proxy,
+                ProjectSettings settings) {
+        this.settings = settings;
         this.proxy = proxy;
         this.flags = Set.copyOf(flags);
         this.config = config;
@@ -106,8 +115,9 @@ final class ScanCommand {
         excluded.add(base.resolve(config.getAsJsonObject("output").get("directory").getAsString()).normalize());
         if (publish.has("storage_config"))
             excluded.add(base.resolve(publish.get("storage_config").getAsString()).normalize());
+        @Nullable String variable = field(signing, "private_key_env");
         @Nullable String key = signing.has("private_key_file") ? field(signing, "private_key_file")
-                : System.getenv(signing.get("private_key_env").getAsString());
+                : variable == null ? null : System.getenv(variable);
         privateKey = key == null || key.isBlank() ? null : base.resolve(key).normalize();
         if (privateKey != null)
             excluded.add(privateKey);
@@ -186,7 +196,8 @@ final class ScanCommand {
         var selection = new SourceSelection(config.getAsJsonObject("sources"), flags, cachePath, proxy);
         result.warnings().forEach(w -> warnings.add(message(w)));
         result.errors().forEach(e -> errors.add(message(e)));
-        selection.resolve(request.root(), result, warnings, errors, progress);
+        selection.resolve(request.root(), result, warnings, errors, progress,
+                flags.contains("--refresh") || flags.contains("--no-external") ? null : settings);
         if (fast)
             warnings.add("快速模式可能漏检同大小且修改时间相同的外部文件变化");
         if (strict && !warnings.isEmpty())
@@ -237,7 +248,7 @@ final class ScanCommand {
                 revision.getAsString().equals("auto") ? 0 : revision.getAsLong(), change,
                 game.get("minecraft").getAsString(), game.get("loader").getAsString(), game.get("loader_version").getAsString(),
                 privateKey(), trustedKeys, scan);
-        var result = SnapshotBuilder.build(job, sources, flags.contains("--allow-unchanged"));
+        var result = SnapshotBuilder.build(job, sources, flags.contains("--allow-unchanged"), settings.snapshot());
         data.addProperty("unchanged", result.unchanged());
         data.addProperty("reusedObjects", result.reusedObjects());
         data.addProperty("target", name);

@@ -1,8 +1,11 @@
 package cn.qwaecd.publisher.cli;
 
 import cn.qwaecd.publisher.core.PackKeys;
+import cn.qwaecd.publisher.core.ProjectSync;
+import cn.qwaecd.publisher.core.ScanRequest;
 import cn.qwaecd.publisher.core.Publication;
 import cn.qwaecd.publisher.core.PublicationHistory;
+import cn.qwaecd.publisher.core.RemoteFailure;
 import cn.qwaecd.publisher.core.RemoteOptions;
 import cn.qwaecd.publisher.core.SnapshotChecks;
 import cn.qwaecd.publisher.core.StorageBackend;
@@ -24,6 +27,7 @@ import java.security.PublicKey;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 /// 命令行和本机界面共用的单目标读取、复验与发布。只装载可信公钥，不读取签名私钥或输入文件。
 @NotNullByDefault
@@ -123,7 +127,59 @@ final class ReleaseTarget {
     /// 预演、状态和正式发布共用连接工厂与保护规则。只在选中 COS 时取对应凭据。
     JsonObject publish(Configuration connections, SnapshotChecks checks, boolean status, boolean dry,
                        RemoteOptions options, Publication.@Nullable Listener listener)
-            throws InterruptedException, GeneralSecurityException, VersionConflict, Failure {
+            throws InterruptedException, GeneralSecurityException, VersionConflict, Failure, RemoteFailure.Unavailable {
+        var upload = config.getAsJsonObject("upload");
+        return connected(connections, options, (backend, destination) -> {
+            var service = new Publication(output, work, name, storage, destination, url, keys,
+                    storageOnly, upload.get("verification").getAsString().equals("full"), upload.get("concurrency").getAsInt());
+            return service.run(backend, checks, status, dry, options, listener);
+        });
+    }
+
+    /// 同步直接采用存储端的最新签名清单，包括尚未公开复验的版本。
+    JsonObject sync(Configuration connections, ScanRequest input, RemoteOptions options, Consumer<String> progress,
+                    SyncRequest request)
+            throws InterruptedException, GeneralSecurityException, VersionConflict, Failure, RemoteFailure.Unavailable {
+        try {
+            if (request.backup() != null)
+                return ProjectSync.restore(work, url, name, keys, input, request.backup());
+            var local = ProjectSync.local(work, url, input.root());
+            if (local.has("state") && request.plan() == null)
+                return local;
+        } catch (OverlappingFileLockException e) {
+            throw new Failure(12, "WORK_LOCKED", "工作目录已被占用");
+        } catch (VersionConflict e) {
+            throw e;
+        } catch (IOException e) {
+            throw new Failure(6, "SYNC_BACKUP_FAILED", "无法读取或恢复项目备份。请保留工作目录，检查权限与文件占用。");
+        }
+        var game = config.getAsJsonObject("game");
+        return connected(connections, options, (backend, destination) -> {
+            var service = new ProjectSync(work, name, storage, destination, url, keys, input,
+                    config.getAsJsonObject("pack").get("id").getAsString(), game.get("minecraft").getAsString(),
+                    game.get("loader").getAsString(), game.get("loader_version").getAsString(),
+                    config.getAsJsonObject("pack").get("name").getAsString(),
+                    config.getAsJsonObject("pack").get("version").getAsString(), connections.settings.forSync());
+            if (request.plan() == null)
+                return service.inspect(backend, progress, request.summary());
+            if (request.detail() != null)
+                return service.detail(backend, progress, request.plan(), request.detail());
+            return service.apply(backend, options, request.plan(), request.choices(), progress);
+        });
+    }
+
+    /// 连接只在本次调用内有效，底层存储地址不发给浏览器。
+    @NotNullByDefault
+    @FunctionalInterface
+    private interface Operation {
+        /// 在已核对路径和凭据的存储上执行单个操作。
+        JsonObject run(StorageBackend backend, String destination)
+                throws IOException, GeneralSecurityException, InterruptedException;
+    }
+
+    /// 同步和发布共享同一组目标隔离、权限及错误脱敏约束。
+    private JsonObject connected(Configuration connections, RemoteOptions options, Operation operation)
+            throws InterruptedException, GeneralSecurityException, VersionConflict, Failure, RemoteFailure.Unavailable {
         var upload = config.getAsJsonObject("upload");
         try {
             StorageBackend backend;
@@ -146,11 +202,9 @@ final class ReleaseTarget {
                 destination = "cos:" + region + "/" + bucket + "/" + prefix;
             }
             try (backend) {
-                var service = new Publication(output, work, name, storage, storage + ":" + destination, url, keys,
-                        storageOnly, upload.get("verification").getAsString().equals("full"), upload.get("concurrency").getAsInt());
-                return service.run(backend, checks, status, dry, options, listener);
+                return operation.run(backend, storage + ":" + destination);
             }
-        } catch (VersionConflict | Failure e) {
+        } catch (VersionConflict | Failure | RemoteFailure.Unavailable e) {
             throw e;
         } catch (OverlappingFileLockException e) {
             throw new Failure(12, "WORK_LOCKED", "工作目录已被占用");

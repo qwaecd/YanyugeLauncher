@@ -58,6 +58,7 @@
 | id | 非空字符串，首次安装后稳定，后续须与本地绑定一致。 |
 | name、version | 非空字符串，分别为初始实例名与展示版本。版本名自由命名，不做语义比较。 |
 | revision | 整数，每个订阅路径独立递增。相同序号代表同次发布。 |
+| baseManifestSha256 | 可选，64 位小写十六进制。[发布工具](publisher/sync.md)用它记录所基于的原始签名清单字节的 SHA-256。字段一并签名，首发或旧清单可省略。玩家端仍直接验签并读取当前完整快照，无需下载上一版 |
 | publishedAt、changelog | 可选，分别为带时区的时间字符串和更新说明。 |
 | game | 必填。minecraft、loader.type 和 loader.version 均为非空字符串。固定前两项。仅 neoforge、forge、fabric 允许在更高 revision 指定另一精确版本，允许回退。不解析 latest 等浮动标签。 |
 | files | 文件对象数组，代表发布方管理的完整目标集合。移除操作由客户端比较上一次清单推导。 |

@@ -47,6 +47,28 @@ public final class HandoffMaterial implements AutoCloseable {
         return baseline == null ? 0 : baseline.revision();
     }
 
+    /// 接收方的文件范围、内容及安装策略必须符合已验签快照，才能直接以该版本为基础继续编辑。
+    public boolean adoptIfMatching(Path work, String url, Path input, ScanResult scan, String loaderVersion,
+                                   ProjectSnapshot settings)
+            throws IOException, GeneralSecurityException {
+        if (baseline == null)
+            return true;
+        if (!baseline.loaderVersion().equals(loaderVersion) || !scan.errors().isEmpty())
+            return false;
+        var files = SnapshotChecks.index(baseline);
+        for (var entry : scan.files()) {
+            if (!entry.status().equals("candidate"))
+                continue;
+            @Nullable var file = files.remove(entry.path());
+            if (file == null || !entry.matches(file))
+                return false;
+        }
+        if (!files.isEmpty())
+            return false;
+        WorkingCopy.at(work, url, input).adopt(baseline, settings);
+        return true;
+    }
+
     /// 字节由本对象持有，仅在关闭前供调用方只读使用。
     public @Unmodifiable Map<String, byte[]> files() {
         return files;
@@ -56,16 +78,7 @@ public final class HandoffMaterial implements AutoCloseable {
     public void checkIdentity(String id, String minecraft, String loader, String loaderVersion) throws IOException {
         if (baseline == null)
             return;
-        var config = new JsonObject();
-        config.addProperty("id", id);
-        var game = new JsonObject();
-        game.addProperty("minecraft", minecraft);
-        var component = new JsonObject();
-        component.addProperty("type", loader);
-        component.addProperty("version", loaderVersion);
-        game.add("loader", component);
-        config.add("game", game);
-        baseline.compatible(config);
+        baseline.checkIdentity(id, minecraft, loader, loaderVersion);
     }
 
     /// 只保留选中地址已验签的清单、签名和筛选过的发布记录，所有密钥统一编码为 DER。

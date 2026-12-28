@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Button, Check, Field, Icon, Select, Status } from './controls'
 import { Actions, Confirm, Disclosure, Heading, Summary, Target, Warnings } from './Shared'
 import { FileList } from './FileList'
+import { needsSync, SyncBar } from './SyncProject'
 import type { Draft } from './files'
 import { buildFields, bytes } from './files'
 import type { Project, Run, View } from './model'
@@ -16,6 +17,7 @@ const modes = [
 
 function History({ project }: { project: Project }) {
   const last = project.history
+  if (last.state === 'SYNCED') return <p className={s.sub}>本机上次同步的团队版本为 {last.version}，序号 {last.revision}。</p>
   return <p className={s.sub}>{last.version
     ? `本机上次${last.state === 'PUBLISHED' ? '公开验证' : '存储验证'}通过的版本为 ${last.version}，序号 ${last.revision}。`
     : '本机还没有成功记录，预演时会检查远端版本。'}</p>
@@ -25,6 +27,10 @@ export function Review({ project, view, run, draft, update }: {
   project: Project; view: View; run: Run; draft: Draft; update: (next: Partial<Draft>) => void
 }) {
   const { scan, desktop } = view
+  const required = needsSync(view.syncStatus)
+  const recovering = view.syncStatus?.state === 'RECOVERY'
+  const continueTeam = project.canBuild && !project.history.pending && project.history.state === 'SYNCED'
+    && view.syncStatus?.state === 'CURRENT'
   const [target, setTarget] = useState('')
   const [rescan, setRescan] = useState(false)
   const [replace, setReplace] = useState(false)
@@ -55,22 +61,25 @@ export function Review({ project, view, run, draft, update }: {
       <Status tone="ok">{view.notice}</Status>
       {view.fingerprint && <small>签名公钥指纹　<code>{view.fingerprint}</code></small>}
     </div>}
-    {project.history.pending && <p className={s.alert}>此订阅有未完成的发布。请保留原项目和签名包，用原目标重新预演，暂时不要重新打包。</p>}
+    {view.syncStatus && <SyncBar status={view.syncStatus} run={run} />}
+    {project.history.pending && !recovering && <p className={s.alert}>此订阅有未完成的发布。请保留原项目和签名包，用原目标重新预演，暂时不要重新打包。</p>}
     {!project.history.pending && !project.storageOnly && project.history.state === 'STORED' &&
       <p className={s.notice}>此订阅的最近一次记录只通过了存储验证。若要完成公开验证，请先读取原签名包并查看状态。</p>}
     <Warnings items={[...project.warnings, ...scan?.warnings ?? []]} />
-    {!scan ? <div className={s.columns}>
+    {recovering ? <Target project={project} /> : !scan ? <div className={s.columns}>
       <section>
         <h2>{project.hasOutput ? '已有本地签名包' : '准备打包'}</h2>
         <History project={project} />
-        <p className={s.description}>{project.hasOutput
+        <p className={s.description}>{project.hasOutput && continueTeam
+          ? '同步会保留原来的签名包。要包含刚同步的文件，请点「准备新版本」重新打包。'
+          : project.hasOutput
           ? '继续上次发布时，先读取签名包并核对差异。文件和签名将在本机重新验证。'
           : !project.canBuild ? '该项目仅设置了验签公钥。请联系打包成员提供完整的签名包，再重新打开项目。'
             : project.history.pending ? '未找到原签名包，请向之前的发布人核对项目备份。' : '检查项目配置中的输入目录，扫描通过后即可选择文件。'}</p>
         <div className={s.inline}>
-          {project.hasOutput && <Button onClick={() => run('candidate')}>读取签名包<Icon name="arrow" /></Button>}
+          {project.hasOutput && <Button kind={required || continueTeam ? 'secondary' : 'primary'} onClick={() => run('candidate')}>读取签名包<Icon name="arrow" /></Button>}
           {project.canBuild && !project.history.pending &&
-            <Button kind={project.hasOutput ? 'secondary' : 'primary'} onClick={() => run('scan')}>
+            <Button kind={required || (project.hasOutput && !continueTeam) ? 'secondary' : 'primary'} onClick={() => run('scan')}>
               {project.hasOutput ? '准备新版本' : '扫描游戏文件'}
             </Button>}
           {!project.hasOutput && (!project.canBuild || project.history.pending) &&
@@ -112,7 +121,8 @@ export function Review({ project, view, run, draft, update }: {
       <Actions>
         <span aria-live="polite">{draft.selected.size ? `已选 ${draft.selected.size} 个文件 · ${bytes(size)}` : '请至少选择一个文件'}
           <small>本次选择和版本信息不会改写项目配置。</small></span>
-        <Button onClick={submit} disabled={!draft.selected.size || !!scan.errors.length}>打包并签名<Icon name="arrow" /></Button>
+        {required ? <Button kind="secondary" onClick={() => run('sync')}>先核对团队变更<Icon name="arrow" /></Button> :
+          <Button onClick={submit} disabled={!draft.selected.size || !!scan.errors.length}>打包并签名<Icon name="arrow" /></Button>}
       </Actions>
     </>}
     {target && <Confirm title="切换发布目标？" label="切换目标" close={() => setTarget('')} submit={() => run('open', { target })}>

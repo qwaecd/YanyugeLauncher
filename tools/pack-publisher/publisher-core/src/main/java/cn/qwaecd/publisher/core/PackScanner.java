@@ -275,6 +275,16 @@ public final class PackScanner {
 
     /// 应用默认策略及有序的逐字段覆盖。
     private void ordinary(String name, long size, String sha) {
+        var rule = ordinaryPolicy(name, request.rules(), patterns);
+        if ("mod".equals(rule.kind())) {
+            errors.add("INVALID_KIND " + name);
+            return;
+        }
+        entries.put(name, new Entry(name, "candidate", "LOCAL", rule.kind(), rule.policy(), size, sha, null, null, null));
+    }
+
+    /// 在还原上次发布选择时只追加与当前规则不同的覆盖，避免交接时反复累加相同规则。
+    public static ScanRequest.Rule ordinaryPolicy(String name, List<ScanRequest.Rule> rules, Map<String, Pattern> patterns) {
         String kind = switch (name.contains("/") ? name.split("/", 2)[0] : "") {
             case "config", "defaultconfigs" -> "config";
             case "scripts", "kubejs" -> "script";
@@ -286,19 +296,17 @@ public final class PackScanner {
             kind = "config";
         String policy = name.startsWith("config/") ? "preserve"
                 : name.equals("options.txt") || name.equals("servers.dat") ? "once" : "managed";
-        for (var rule : request.rules()) {
-            if (matches(rule.match(), name)) {
-                if ("mod".equals(rule.kind())) {
-                    errors.add("INVALID_KIND " + name);
-                    return;
-                }
+        for (var rule : rules) {
+            if (patterns.computeIfAbsent(rule.match(), ScanPaths::glob).matcher(name).matches()) {
+                if ("mod".equals(rule.kind()))
+                    return rule;
                 if (rule.kind() != null)
                     kind = rule.kind();
                 if (rule.policy() != null)
                     policy = rule.policy();
             }
         }
-        entries.put(name, new Entry(name, "candidate", "LOCAL", kind, policy, size, sha, null, null, null));
+        return new ScanRequest.Rule(name, kind, policy);
     }
 
     /// 使用与玩家端相同的大小写折叠方式预留禁用别名和父目录。

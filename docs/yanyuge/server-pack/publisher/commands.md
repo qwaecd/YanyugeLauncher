@@ -14,7 +14,7 @@ P5 已实现 `build --allow-unchanged`、`verify [--remote]` 和 `diff`。两个
 
 P6–P8 支持 `inspect <目录> [--public-key <文件> --public-url <目录地址>]`，两项验签参数必须同时出现或同时省略。publish、status 与 verify 共用目标和输出覆盖参数，要求本地候选及可信公钥。status 成功表示查询完成，需单独检查 storageState、publicState、pendingTransaction。publish --dry-run 只读，正式发布返回 STORED 或 PUBLISHED。退出 10 时保留 data 和 publicPending。
 
-以下是 `java -jar pack-publisher-0.2.0.jar <命令>` 接口。无参数显示中文帮助，支持根及子命令 `--help`、根 `--version`。仅显式运行 `web` 才会启动浏览器，项目交接可提示输入口令。参数缺失或歧义明确失败。每项外部写入须由对应操作显式触发。
+以下是 `java -jar pack-publisher-0.3.0.jar <命令>` 接口。无参数显示中文帮助，支持根及子命令 `--help`、根 `--version`。仅显式运行 `web` 才会启动浏览器，项目交接可提示输入口令。参数缺失或歧义明确失败。每项外部写入须由对应操作显式触发。
 
 | 命令 | 行为与边界 |
 |---|---|
@@ -22,17 +22,20 @@ P6–P8 支持 `inspect <目录> [--public-key <文件> --public-url <目录地�
 | `init` | 生成 `publisher.toml` 项目模板 |
 | `config validate` | 只检查语法、字段、类型及规则冲突 |
 | `config show` | 显示合并默认值和参数后的脱敏配置。两个 config 命令均不联网、不验证真实凭据、不改配置，无 set/delete |
+| `sync [--target <目标>] [--input <目录>]` | [比较本机和团队版本](sync.md)。默认只读。`--plan <摘要> --detail <编号>` 按需对比配置。`--apply --plan <摘要> [--resolve "1=local,3=remote"]` 备份后更新本机。`--restore <备份编号>` 离线撤销或恢复，不能与应用或对比混用 |
 | `scan` | 扫描、分类、查询来源，输出候选表和排除原因，不需密钥 |
 | `build` | [构建并签名](manifest-signing.md)，可用 `--target`、`--input`、`--version`、`--changelog-file`、`--fast`、`--allow-unchanged`。扫描及构建的来源开关见[来源规则](sources.md) |
 | `inspect <目录>` | 无需项目即可离线查看清单结构、身份、版本、游戏组件、文件与 Mod 分类、体积、来源及签名状态。默认标明未验证，给定可信公钥和公开目录时可验签。未验证内容不进入可信历史 |
 | `verify` | 从磁盘独立复验签名、清单及文件，报告未验范围。`--remote` 可核对线上内容 |
-| `diff` | 离线对比当前构建与上次成功发布的可信清单，列出版本、序号、增删改、策略与来源变化、预计新增托管体积，不改配置 |
-| `publish` | 仅发布已有产物或恢复同一事务。`--target` 选目标，`--dry-run` 只读预演 |
+| `diff` | 离线对比当前构建与已同步或已发布的可信清单，列出版本、序号、增删改、策略与来源变化、预计新增托管体积，不改配置 |
+| `publish` | 仅发布已有产物或恢复同一事务。`--target` 选目标，`--dry-run` 只读预演。两者均核对新候选基于的清单与目标当前签名清单 |
 | `status` | 只读检查目标、版本差异、可访问性和未完成事务 |
 | `keygen --output <目录>` | 显式生成独立签名密钥，见[密钥要求](manifest-signing.md) |
 | `handoff export [--target <目标>] --output <文件.zip>` | 读取项目并导出一个目标，省略目标时使用 `publish.target`。接受 `--config`，输出文件必须不存在 |
 | `handoff import [--input <文件.zip>] [--output <新目录>] [--fingerprint <SHA-256>]` | 默认从 `project.zip` 恢复到 `./project`，也可直接读取完整交接包。拒绝覆盖目录。可选核对签名公钥指纹。见[交接约定](manifest-signing.md#交接发布项目) |
 | `docs` | 离线查看内置中文文档，不要求配置或网络 |
+
+`sync --json` 在 `data.state` 区分 `EMPTY`、`UNTRACKED`、`CURRENT`、`UPDATE`、`DETAIL`、`SYNCED`、`RECOVERY` 和 `RESTORED`。检查结果包含 `plan`、`entries` 和 `conflicts` 时，按 `entries[].index` 逐项指定 `CONFLICT` 的处理。`baseRevision` 和 `remoteRevision` 使用十进制字符串。`--proxy` 作用于 COS 与外部模组下载，三个验证超时参数作用于外部下载。`SYNC_REQUIRED`、`SYNC_CHANGED`、`SYNC_CONFLICT`、`SYNC_RECOVERY` 和路径冲突使用退出码 7。详细示例见 `docs commands/sync`、`docs json`。
 
 两条交接命令均离线运行。显式 `--password-env <变量名>` 指定口令来源，`--prompt` 强制隐藏输入，与 `--json` 和 `--password-env` 互斥。两项均省略时优先读取 `PACK_HANDOFF_PASSWORD`，未设置且处于非 JSON 交互终端时才提示输入。口令至少 16 个字符，不能全为空白。
 

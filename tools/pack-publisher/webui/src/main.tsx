@@ -4,6 +4,7 @@ import { Busy, Button, Buttons, Icon, Modal, Tick } from './controls'
 import { Confirm, ErrorMessage } from './Shared'
 import { Pair, Welcome } from './Welcome'
 import { Review } from './Review'
+import { Sync } from './SyncProject'
 import { Release } from './Release'
 import { createDraft } from './files'
 import { useSession } from './session'
@@ -16,13 +17,13 @@ const stages: [Page, string][] = [
 ]
 
 function Steps({ page, done }: { page: Page; done: boolean }) {
-  const current = stages.findIndex(([step]) => step === page)
+  const current = stages.findIndex(([step]) => step === (page === 'sync' ? 'review' : page))
   return <ol aria-label="发布进度" className={s.steps}>
     {stages.map(([id, name], index) => {
       const passed = index < current || index === current && done
       return <li key={id} aria-current={index === current ? 'step' : undefined} data-passed={passed}>
         <span className={s.number}>{passed ? <Tick /> : index + 1}</span>
-        <span>{name}</span>
+        <span>{page === 'sync' && id === 'review' ? '同步项目' : name}</span>
       </li>
     })}
   </ol>
@@ -32,6 +33,7 @@ function Help({ close }: { close: () => void }) {
   return <Modal title="第一次发布" close={close} wide>
     <ol className={s.help}>
       <li><strong>接手项目。</strong> 向交接人核对外层压缩包的 SHA-256，再解压并打开其中的 project.zip。已导入的项目直接选择 publisher.toml。</li>
+      <li><strong>检查更新。</strong> 先查看团队的变更。两边改了同一文件时，选择要保留的一份。确认同步会自动备份，想撤销时请先回到项目页。</li>
       <li><strong>准备文件。</strong> 在游戏文件夹放入新文件并重新扫描。仅勾选需要分发的内容，确认没有个人数据。可选模组会随包安装，玩家可以在启动器内停用。</li>
       <li><strong>打包并核对。</strong> 填写玩家看到的版本与说明。打包后核对增删、来源和目标。文件移除、加载器换版需要特别留意。</li>
       <li><strong>预演并发布。</strong> 预演只读取目标。核对上传量与订阅地址，确认授权和分发许可，再单独确认发布。</li>
@@ -44,6 +46,8 @@ function Help({ close }: { close: () => void }) {
 
 function Workspace({ project, view, run }: { project: Project; view: View; run: Run }) {
   const [draft, setDraft] = useState(() => createDraft(project, view.scan))
+  if (view.page === 'sync' && view.sync) return <Sync key={view.sync.plan ?? view.sync.state}
+    plan={view.sync} project={project} run={run} />
   if (view.page === 'review') return <Review view={view} project={project} run={run} draft={draft}
     update={patch => setDraft(previous => ({ ...previous, ...patch }))} />
   if (view.candidate) return <Release view={view} project={project} run={run} candidate={view.candidate} />

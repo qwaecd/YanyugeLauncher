@@ -31,6 +31,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.StringJoiner;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -60,7 +61,7 @@ public final class Publisher {
             "index", "quick-start", "config", "filters", "mods", "sources", "signing", "storage/local", "storage/cos",
             "publishing", "recovery", "commands/publish", "commands/status", "commands/inspect",
             "agent-guide", "commands/init", "commands/config", "commands/scan", "commands/build", "commands/keygen",
-            "commands/handoff", "commands/verify", "commands/diff", "commands/web", "config-schema", "json");
+            "commands/handoff", "commands/sync", "commands/verify", "commands/diff", "commands/web", "config-schema", "json");
 
     /// 计时起点。
     private final long start = System.nanoTime();
@@ -215,6 +216,18 @@ public final class Publisher {
         inspect.addOption(OptionSpec.builder("--public-key").type(String.class).description("可信公钥文件").build());
         inspect.addOption(OptionSpec.builder("--public-url").type(String.class).description("签名绑定的公开目录").build());
         root.addSubcommand("inspect", inspect);
+        var sync = spec("sync", "检查团队发布的版本，列出本地修改和需要选择的文件");
+        sync.addOption(OptionSpec.builder("--target").type(String.class).paramLabel("<目标>").description("选择项目目标").build());
+        sync.addOption(OptionSpec.builder("--input").type(String.class).paramLabel("<目录>").description("指定本次同步的输入目录").build());
+        sync.addOption(OptionSpec.builder("--apply").description("备份后应用已检查的同步计划").build());
+        sync.addOption(OptionSpec.builder("--restore").type(String.class).paramLabel("<备份编号>").description("撤销最近的同步或恢复已中断的本地操作").build());
+        sync.addOption(OptionSpec.builder("--plan").type(String.class).paramLabel("<摘要>").description("上一次 sync 返回的计划摘要").build());
+        sync.addOption(OptionSpec.builder("--detail").type(String.class).paramLabel("<编号>").description("只读对比小型配置的常用开关和数值").build());
+        sync.addOption(OptionSpec.builder("--resolve").type(String.class).paramLabel("<编号=选择,…>")
+                .description("逐项选择 local 保留本地或 remote 采用团队版，例如 1=local,3=remote").build());
+        proxyOption(sync);
+        timeoutOptions(sync);
+        root.addSubcommand("sync", sync);
         for (String name : List.of("verify", "diff", "publish", "status")) {
             CommandSpec check = spec(name, switch (name) {
                 case "publish" -> "发布已有签名产物，或继续同一事务";
@@ -279,7 +292,7 @@ public final class Publisher {
                 err.println("调试：命令 " + command + "，已启用输出脱敏");
             @Nullable InetSocketAddress proxy = null;
             if (flags.containsKey("--proxy")) {
-                if (!List.of("scan", "build", "verify", "publish", "status", "web").contains(command))
+                if (!List.of("scan", "build", "verify", "publish", "status", "web", "sync").contains(command))
                     return invalid();
                 try {
                     proxy = proxyAddress(flags.get("--proxy"));
@@ -365,7 +378,7 @@ public final class Publisher {
                     overrides.put(path, flags.get(option));
             });
             Configuration config = new Configuration();
-            boolean checking = List.of("verify", "diff", "status", "publish").contains(command);
+            boolean checking = List.of("verify", "diff", "status", "publish", "sync").contains(command);
             JsonObject result = config.load(file, overrides, checking);
             if (flags.containsKey("--refresh") && (flags.containsKey("--offline") || flags.containsKey("--no-external")))
                 return invalid();
@@ -375,10 +388,17 @@ public final class Publisher {
                 config.errors.add("严格模式不允许上述警告");
             if (!config.errors.isEmpty())
                 return finish(3, "CONFIG_INVALID", null, config.errors);
+            if (checking || command.equals("scan") || command.equals("build")) {
+                try {
+                    config.settings.apply(file, result, overrides);
+                } catch (IOException | java.security.GeneralSecurityException e) {
+                    return finish(6, "VERIFICATION_FAILED", null, List.of("请核对项目的同步记录、可信公钥和历史清单。"));
+                }
+            }
             if (checking)
-                return check(file, result, config, flags.containsKey("--remote"), flags.containsKey("--dry-run"), proxy);
+                return check(file, result, config, flags, proxy);
             if (command.equals("scan") || command.equals("build"))
-                return scan(file, result, flags, proxy);
+                return scan(file, result, flags, proxy, config.settings);
             return success(command.equals("config show") ? Configuration.display(result) : Map.of("valid", true));
         } catch (CommandLine.ParameterException | InvalidPathException e) {
             return invalid();
@@ -392,17 +412,41 @@ public final class Publisher {
     }
 
     /// 对已落盘的产物独立校验，完全绕过扫描、密钥环境变量和报告写入。
-    private int check(Path file, JsonObject config, Configuration connections, boolean remote, boolean dry,
+    private int check(Path file, JsonObject config, Configuration connections, Map<String, String> flags,
                       @Nullable InetSocketAddress proxy) {
         try {
             var target = new ReleaseTarget(file, config);
+            if (command.equals("sync")) {
+                @Nullable String token = flags.get("--plan");
+                @Nullable String restore = flags.get("--restore");
+                @Nullable String detail = flags.get("--detail");
+                boolean apply = flags.containsKey("--apply");
+                if (restore != null && (token != null || !restore.matches("[a-f0-9-]{36}"))
+                        || detail != null && (apply || !detail.matches("[1-9][0-9]{0,8}"))
+                        || (apply || detail != null) != (token != null) || token != null && !token.matches("[a-f0-9]{64}")
+                        || flags.containsKey("--resolve") && !apply)
+                    return finish(2, "INVALID_ARGUMENT", null, List.of("先运行 sync。使用 --plan <摘要> 配合 --detail <编号> 只读对比或 --apply 确认同步。"));
+                var choices = new HashMap<Integer, String>();
+                if (flags.containsKey("--resolve")) {
+                    for (String entry : flags.get("--resolve").split(",", -1)) {
+                        if (!entry.matches("[1-9][0-9]{0,8}=(local|remote)"))
+                            return invalid();
+                        String @Unmodifiable [] pair = entry.split("=");
+                        if (choices.put(Integer.parseInt(pair[0]), pair[1]) != null)
+                            return invalid();
+                    }
+                }
+                var input = new ScanCommand(file, config, false, Set.of(), proxy).request();
+                return success(target.sync(connections, input, target.options(proxy), path -> {},
+                        new SyncRequest(false, token, choices, restore, detail == null ? null : Integer.valueOf(detail))));
+            }
             var checks = target.checks();
             if (command.equals("diff"))
                 return success(checks.diff(target.storageOnly));
             var options = target.options(proxy);
             if (command.equals("verify"))
-                return success(checks.verify(remote, options));
-            var data = target.publish(connections, checks, command.equals("status"), dry, options, null);
+                return success(checks.verify(flags.containsKey("--remote"), options));
+            var data = target.publish(connections, checks, command.equals("status"), flags.containsKey("--dry-run"), options, null);
             if (data.has("publicPending")) {
                 String detail = data.has("publicError") ? data.getAsJsonObject("publicError").get("message").getAsString()
                         : "公开复验未通过";
@@ -426,12 +470,14 @@ public final class Publisher {
     }
 
     /// 扫描失败时也返回已写入的报告位置。
-    private int scan(Path file, JsonObject config, Map<String, String> flags, @Nullable InetSocketAddress proxy) {
+    private int scan(Path file, JsonObject config, Map<String, String> flags, @Nullable InetSocketAddress proxy,
+                     ProjectSettings settings) {
         try {
             if (flags.containsKey("--no-external"))
                 config.getAsJsonObject("sources").getAsJsonArray("force_local").add("**");
             List<String> errors = new ArrayList<>();
-            @Nullable JsonObject result = new ScanCommand(file, config, command.equals("build"), flags.keySet(), proxy).run(path -> {
+            settings.selectFiles(file, config, false);
+            @Nullable JsonObject result = new ScanCommand(file, config, command.equals("build"), flags.keySet(), proxy, settings).run(path -> {
                 if (flags.containsKey("--verbose"))
                     err.println("扫描 " + path);
             }, warnings, errors, flags.containsKey("--strict"), flags.containsKey("--details"));
@@ -464,6 +510,11 @@ public final class Publisher {
     private int conflict(cn.qwaecd.publisher.core.VersionConflict e) {
         if ("TRANSACTION_PENDING".equals(e.getMessage()))
             return finish(11, "TRANSACTION_PENDING", null, List.of("存在未完成事务，不能替换候选"));
+        String code = Objects.requireNonNull(e.getMessage());
+        if (code.startsWith("SYNC_"))
+            return finish(7, code, null, List.of(SyncRequest.message(e) + " 使用 sync 检查本机项目。"));
+        if (code.equals("REVISION_CONFLICT"))
+            return finish(7, code, null, List.of("序号已用或落后。请运行 sync 核对团队版本，合入更新后重新打包。"));
         return finish(7, java.util.Objects.requireNonNull(e.getMessage()), null, List.of("订阅身份、组件或已用序号冲突"));
     }
 
@@ -543,6 +594,8 @@ public final class Publisher {
                 connections.errors.add("严格模式不允许上述警告");
             if (!connections.errors.isEmpty())
                 return finish(3, "CONFIG_INVALID", null, connections.errors);
+            connections.settings.apply(file, config, Map.of());
+            connections.settings.selectFiles(file, config, false);
             var project = new HandoffCommand(file, config);
             return handoffResult(project.exportProject(output, connections, resource("docs/commands/handoff.md").getBytes(UTF_8),
                     password, strict, warnings));
@@ -625,6 +678,8 @@ public final class Publisher {
                 error.addProperty("reason", failure.reason());
             }
             out.println(JSON.toJson(result));
+        } else if (command.equals("sync") && data instanceof JsonObject result) {
+            SyncReport.print(out, result);
         } else if (data != null) {
             if (unchanged)
                 out.println("NO_CHANGES 业务内容无变化，已复用原签名快照。");

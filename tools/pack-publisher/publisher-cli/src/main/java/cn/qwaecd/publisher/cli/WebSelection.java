@@ -84,6 +84,13 @@ final class WebSelection implements ScanCommand.Progress {
         if (choices.isEmpty())
             throw new WebProblem("EMPTY_SCAN", "请至少选择一个要打包的文件。");
         selected = Map.copyOf(choices);
+        var omitted = project.connections.settings.omitted;
+        for (var entry : scan.files()) {
+            if (choices.containsKey(entry.path()))
+                omitted.remove(entry.path());
+            else if (entry.status().equals("candidate"))
+                omitted.add(entry.path());
+        }
         var paths = new JsonArray();
         choices.keySet().forEach(paths::add);
         config.getAsJsonObject("input").add("include", paths);

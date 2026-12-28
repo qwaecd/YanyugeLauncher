@@ -2,6 +2,7 @@ package cn.qwaecd.publisher.cli;
 
 import cn.qwaecd.publisher.core.HandoffArchive;
 import cn.qwaecd.publisher.core.PackScanner;
+import cn.qwaecd.publisher.core.ProjectSync;
 import cn.qwaecd.publisher.core.Publication;
 import cn.qwaecd.publisher.core.RemoteFailure;
 import cn.qwaecd.publisher.core.ScanPaths;
@@ -21,6 +22,7 @@ import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -56,6 +58,8 @@ final class WebFlow {
     private @Nullable String selected;
     /// 用于识别页面打开后发生的配置变化，存储凭据已由校验器分离。
     private @Nullable JsonObject opened;
+    /// 打开时对应的工作副本。独立 CLI 同步后，即使配置文本没有修改也不能继续使用旧的文件选择。
+    private @Nullable String openedReceipt;
     /// 最近一次成功读取的文件集合，禁止浏览器提供任意包含路径。
     private @Nullable ScanResult scanned;
     /// 扫描或验签时的目标清单。持锁复核后才能替换，避免覆盖其他入口刚构建的新结果。
@@ -95,6 +99,7 @@ final class WebFlow {
     /// 仅展示所选文件和导入位置的短名称。
     private void home() {
         opened = null;
+        openedReceipt = null;
         scanned = null;
         outputDigest = null;
         model.asMap().clear();
@@ -134,6 +139,15 @@ final class WebFlow {
                 case "choose-project", "choose-archive", "choose-output" -> choose(action);
                 case "import" -> accept(request, progress);
                 case "open" -> open(request.has("target") ? WebProblem.text(request, "target") : selected, progress);
+                case "sync" -> inspectSync(progress);
+                case "sync-detail" -> compareSync(request, progress);
+                case "apply-sync", "restore-sync" -> changeInput(action, request, progress);
+                case "cancel-sync" -> {
+                    if (!model.has("sync") || !model.get("page").getAsString().equals("sync"))
+                        throw WebProblem.invalid();
+                    model.remove("sync");
+                    model.addProperty("page", "review");
+                }
                 case "review", "built" -> {
                     if (!model.has("candidate") || model.get("page").getAsString().equals("result"))
                         throw WebProblem.invalid();
@@ -161,7 +175,7 @@ final class WebFlow {
         } catch (ReleaseTarget.Failure e) {
             error(e.code, Objects.requireNonNull(e.getMessage()));
         } catch (VersionConflict e) {
-            conflict(Objects.requireNonNull(e.getMessage()));
+            conflict(e);
         } catch (HandoffCommand.FingerprintMismatch e) {
             error("HANDOFF_FINGERPRINT_MISMATCH", "签名公钥与预期指纹不符，已停止导入。请向交接人核实。");
         } catch (HandoffCommand.ScanFailed e) {
@@ -213,12 +227,17 @@ final class WebFlow {
     }
 
     /// 区分有恢复材料的中断和无法安全覆盖的冲突。
-    private void conflict(String code) {
+    private void conflict(VersionConflict conflict) {
+        String code = Objects.requireNonNull(conflict.getMessage());
+        if (code.startsWith("SYNC_")) {
+            error(code, SyncRequest.message(conflict));
+            return;
+        }
         error(code, switch (code) {
             case "TRANSACTION_PENDING" -> "发现未完成或无法确认归属的发布。保留原项目和候选，用原目标重新预演。若仍冲突，请与发布人核对。";
             case "REMOTE_CHANGED" -> "发布期间目标发生变化，已停止操作。请联系其他发布人核对远端状态。";
             case "REMOTE_METADATA_LOST" -> "该目标曾发布成功，但远端清单已丢失。请先核对存储位置和可信备份。";
-            case "REVISION_CONFLICT" -> "本机序号过低或相同序号已有不同内容。请先核对最新项目和发布历史，不能直接覆盖。";
+            case "REVISION_CONFLICT" -> "这个签名包与团队当前版本冲突。请先检查项目更新，同步后重新打包。";
             default -> "整合包身份、游戏版本或加载器与现有订阅不符。请核对目标，保留原产物。";
         });
     }
@@ -268,7 +287,7 @@ final class WebFlow {
     }
 
     /// 使用与终端完全相同的解包、权限、指纹和历史校验。口令不进入快照和日志。
-    private void accept(JsonObject request, Progress progress) throws IOException, GeneralSecurityException {
+    private void accept(JsonObject request, Progress progress) throws IOException, GeneralSecurityException, InterruptedException {
         if (!model.get("page").getAsString().equals("home") || !Files.isRegularFile(archive, NOFOLLOW_LINKS))
             throw WebProblem.invalid();
         @Nullable String fingerprint = request.has("fingerprint") ? WebProblem.text(request, "fingerprint") : null;
@@ -295,28 +314,141 @@ final class WebFlow {
         open(selected, progress);
     }
 
-    /// 打开时不联网。已有候选时先让用户决定是否沿用，避免恢复期间依赖输入目录或私钥。
-    private void open(@Nullable String name, Progress progress) throws IOException, GeneralSecurityException {
+    /// 打开时只额外读取目标元数据。无法联网仍允许本地编辑及原包恢复。
+    private void open(@Nullable String name, Progress progress) throws IOException, GeneralSecurityException, InterruptedException {
         if (!Files.isRegularFile(file, NOFOLLOW_LINKS) || !ScanPaths.check(file).isRegularFile())
             throw new WebProblem("NO_PROJECT", "找不到项目配置，请选择已有的 publisher.toml。");
         var project = new WebProject(file, name);
         var info = project.describe();
         selected = project.target.name;
-        opened = project.config.deepCopy();
+        rememberProject(project);
         model.add("project", info);
         resetReview();
+        model.remove("syncStatus");
+        try {
+            model.add("syncStatus", sync(project, SyncRequest.SUMMARY, progress));
+        } catch (VersionConflict e) {
+            if (!"TRANSACTION_PENDING".equals(e.getMessage()))
+                syncUnavailable(project, "团队发布记录与项目不符，请检查更新并核对订阅目标。");
+        } catch (ReleaseTarget.Failure | RemoteFailure.Unavailable e) {
+            syncUnavailable(project, "暂时无法检查团队版本。请检查存储连接，发布前重新确认。");
+        } catch (GeneralSecurityException e) {
+            syncUnavailable(project, "团队版本未通过签名校验。请核对订阅地址与可信公钥。");
+        }
         if (project.canBuild() && !info.get("hasOutput").getAsBoolean()
+                && (!model.has("syncStatus") || !"UNTRACKED".equals(model.getAsJsonObject("syncStatus").get("state").getAsString()))
                 && !info.getAsJsonObject("history").get("pending").getAsBoolean())
             scan(project, progress);
     }
 
-    /// 原配置或目标发生变化时，要求重新展示项目后才能继续。
+    /// 保留离线可用的项目详情，明确区分未检查和已经是最新。
+    private void syncUnavailable(WebProject project, String message) {
+        var status = JSON.toJsonTree(Map.of("state", "UNAVAILABLE", "message", message)).getAsJsonObject();
+        try {
+            var input = new ScanCommand(file, project.config, false, Set.of(), null).request();
+            var local = ProjectSync.local(file.resolveSibling(".publisher"), project.target.url, input.root());
+            if (local.has("backup"))
+                status.add("backup", local.get("backup"));
+        } catch (IOException | GeneralSecurityException e) {
+            status.addProperty("message", "无法核对本机备份。请保留整个项目，检查工作目录与权限。");
+        }
+        model.add("syncStatus", status);
+    }
+
+    /// 发布目标和输入由当前配置决定，页面没有文件路径参数。
+    private JsonObject sync(WebProject project, SyncRequest request, Progress progress)
+            throws IOException, GeneralSecurityException, InterruptedException {
+        String phase = request.backup() != null ? "restore-sync" : request.detail() != null ? "sync-detail"
+                : request.plan() != null ? "apply-sync" : "sync";
+        progress.update(phase, "", 0, 0);
+        var input = new ScanCommand(file, project.config, false, Set.of(), null).request();
+        return project.target.sync(project.connections, input, project.target.options(proxy),
+                path -> progress.update(phase, path, 0, 0), request);
+    }
+
+    /// 查看或刷新不改变扫描选择，只有成功写入才丢弃旧的扫描与候选视图。
+    private void inspectSync(Progress progress) throws IOException, GeneralSecurityException, InterruptedException {
+        var result = sync(current(), SyncRequest.INSPECT, progress);
+        var status = result.deepCopy();
+        for (var key : List.of("plan", "entries", "conflicts"))
+            status.remove(key);
+        model.add("syncStatus", status);
+        model.add("sync", result);
+        model.addProperty("page", "sync");
+    }
+
+    /// 查看差异与应用同步都只认服务端当前展示的计划。
+    private String currentPlan(JsonObject request) throws WebProblem {
+        String plan = WebProblem.text(request, "plan");
+        if (!model.get("page").getAsString().equals("sync") || !model.has("sync")
+                || !model.getAsJsonObject("sync").has("plan")
+                || !plan.equals(model.getAsJsonObject("sync").get("plan").getAsString()))
+            throw new WebProblem("SYNC_CHANGED", SyncRequest.message("SYNC_CHANGED"));
+        return plan;
+    }
+
+    /// 将白名单内的差异附在已有条目上，保留用户已做的选择。
+    private void compareSync(JsonObject request, Progress progress)
+            throws IOException, GeneralSecurityException, InterruptedException {
+        String plan = currentPlan(request);
+        String number = WebProblem.text(request, "index");
+        if (!number.matches("[1-9][0-9]{0,8}"))
+            throw WebProblem.invalid();
+        int index = Integer.parseInt(number);
+        var compared = sync(current(), new SyncRequest(false, plan, Map.of(), null, index), progress);
+        model.getAsJsonObject("sync").getAsJsonArray("entries").get(index - 1).getAsJsonObject()
+                .add("differences", compared.get("differences"));
+    }
+
+    /// 撤销只认当前项目展示的备份，冲突只认本次比较给出的编号。核心持锁重算计划并复核每个选择。
+    private void changeInput(String action, JsonObject request, Progress progress)
+            throws IOException, GeneralSecurityException, InterruptedException {
+        var project = current();
+        boolean restore = action.equals("restore-sync");
+        SyncRequest operation;
+        if (restore) {
+            String backup = WebProblem.text(request, "backup");
+            if (!model.has("syncStatus") || !model.getAsJsonObject("syncStatus").has("backup")
+                    || !backup.equals(model.getAsJsonObject("syncStatus").get("backup").getAsString()))
+                throw new WebProblem("SYNC_BACKUP_CHANGED", SyncRequest.message("SYNC_BACKUP_CHANGED"));
+            operation = new SyncRequest(false, null, Map.of(), backup, null);
+        } else {
+            String plan = currentPlan(request);
+            if (!request.has("choices") || !request.get("choices").isJsonObject())
+                throw WebProblem.invalid();
+            var choices = new HashMap<Integer, String>();
+            var submitted = request.getAsJsonObject("choices");
+            for (String key : submitted.keySet()) {
+                String choice = WebProblem.text(submitted, key);
+                if (!key.matches("[1-9][0-9]{0,8}") || !Set.of("local", "remote").contains(choice))
+                    throw WebProblem.invalid();
+                choices.put(Integer.parseInt(key), choice);
+            }
+            operation = new SyncRequest(false, plan, choices, null, null);
+        }
+        var result = sync(project, operation, progress);
+        model.remove("sync");
+        model.addProperty("notice", restore ? "已恢复同步前的工作文件。团队发布的版本保持不变。"
+                : "已同步到团队版本 " + result.get("remoteVersion").getAsString()
+                + (project.canBuild() ? "。请核对文件并填写下一版的版本名称。" : "。本机可以核对文件，打包需要签名权限。"));
+        open(selected, progress);
+        if (!restore && project.canBuild() && !model.has("scan"))
+            scan(current(), progress);
+    }
+
+    /// 打开项目和本次发布成功后才确认新的配置及工作副本。
+    private void rememberProject(WebProject project) {
+        opened = project.config.deepCopy();
+        openedReceipt = project.connections.settings.receiptDigest;
+    }
+
+    /// 原配置、目标或已采用版本发生变化时，要求重新展示项目后才能继续。
     private WebProject current() throws IOException, GeneralSecurityException {
         if (opened == null || !ScanPaths.check(file).isRegularFile())
             throw WebProblem.invalid();
         var project = new WebProject(file, selected);
-        if (!opened.equals(project.config))
-            throw new WebProblem("PROJECT_CHANGED", "项目配置已变化。请重新打开项目，核对目标并重新预演。");
+        if (!opened.equals(project.config) || !Objects.equals(openedReceipt, project.connections.settings.receiptDigest))
+            throw new WebProblem("PROJECT_CHANGED", "项目配置或本机采用的版本已变化。请重新打开项目，核对文件和目标。");
         return project;
     }
 
@@ -325,7 +457,7 @@ final class WebFlow {
         scanned = null;
         outputDigest = null;
         model.addProperty("page", "review");
-        for (String key : List.of("scan", "candidate", "status", "verified", "result", "warnings", "releaseError"))
+        for (String key : List.of("scan", "candidate", "status", "verified", "result", "warnings", "releaseError", "sync"))
             model.remove(key);
     }
 
@@ -333,7 +465,9 @@ final class WebFlow {
     private ScanCommand source(WebProject project) throws WebProblem {
         if (!project.canBuild())
             throw new WebProblem("NO_SIGNING", "本项目只配置了验签公钥，可使用已签名的候选包。");
-        return new ScanCommand(file, project.config, false, Set.of(), null);
+        var config = project.config.deepCopy();
+        project.connections.settings.selectFiles(file, config, true);
+        return new ScanCommand(file, config, false, Set.of(), null);
     }
 
     /// 先对项目已声明范围离线只读扫描，不扩大目录或访问外部平台。
@@ -350,7 +484,7 @@ final class WebFlow {
         scanned = result;
         var data = new JsonObject();
         data.addProperty("id", UUID.randomUUID().toString());
-        data.add("files", WebProject.entries(result));
+        data.add("files", project.entries(result));
         data.add("warnings", JSON.toJsonTree(result.warnings().stream().map(ScanCommand::message).toList()));
         data.add("errors", JSON.toJsonTree(result.errors().stream().map(ScanCommand::message).toList()));
         model.add("scan", data);
@@ -362,7 +496,7 @@ final class WebFlow {
         if (scanned == null || !project.canBuild())
             throw new WebProblem("SCAN_REQUIRED", "请先扫描游戏文件，再选择打包内容。");
         var choice = new WebSelection(request, scanned, project, outputDigest, progress);
-        var command = new ScanCommand(file, project.config, true, choice.flags, proxy);
+        var command = new ScanCommand(file, project.config, true, choice.flags, proxy, project.connections.settings);
         var warnings = new ArrayList<String>();
         var errors = new ArrayList<String>();
         @Nullable var built = command.run(choice, warnings, errors, false, false);
@@ -433,6 +567,7 @@ final class WebFlow {
             model.addProperty("page", "preview");
         } else {
             model.add("result", result);
+            rememberProject(new WebProject(file, selected));
             model.getAsJsonObject("project").add("history", project.history());
         }
     }

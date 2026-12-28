@@ -30,7 +30,7 @@
 
    导入默认从当前目录的 `project.zip` 恢复到尚不存在的 `project`。可用 `--output <新目录>` 更改位置。已有可信的同版工具时也可以直接执行 `java -jar .\pack-publisher.jar handoff import --input .\team.zip`。可选的 `--fingerprint <64位十六进制指纹>` 会核对签名公钥的 SHA-256，不能代替对整个 ZIP 的核验。
 
-3. 在导入目录中编辑 `client/` 和 `publisher.toml`，沿用原签名密钥。先确认接手后其他人没有发布新版本，再逐条执行。任一步失败就停下。
+3. 在导入目录中先运行 `java -jar .\pack-publisher.jar sync`，或在网页中查看团队变更。需要同步时先按 `docs commands/sync` 处理，再编辑 `client/` 和 `publisher.toml`，沿用原签名密钥。逐条执行，任一步失败就停下。
 
    ```powershell
    java -jar .\pack-publisher.jar build

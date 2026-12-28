@@ -125,6 +125,8 @@ public final class SnapshotChecks {
 
     /// 默认以最后公开复验成功的版本为准。存储验证目标可使用最新已存储版本。
     public Diff diff(boolean storageOnly) {
+        if (history.state() == PublicationHistory.State.SYNCED)
+            return compare(history.used(), current, "SYNCED");
         @Nullable SignedManifest previous = storageOnly ? history.used() : history.published();
         return compare(previous, current, previous == null ? "NONE"
                 : previous == history.published() ? "PUBLISHED" : "STORED");
@@ -201,7 +203,7 @@ public final class SnapshotChecks {
     }
 
     /// 文件索引按原路径排序。
-    private static Map<String, JsonObject> index(@Nullable SignedManifest manifest) {
+    static Map<String, JsonObject> index(@Nullable SignedManifest manifest) {
         var result = new TreeMap<String, JsonObject>();
         if (manifest != null)
             for (var item : manifest.json().getAsJsonArray("files")) {

@@ -20,7 +20,7 @@ export function createDraft(project: Project, scan?: Scan): Draft {
   const optional = new Set<number>()
   scan?.files.forEach((file, i) => {
     if (file.status !== 'candidate') return
-    selected.add(i)
+    if (!file.omitted) selected.add(i)
     if (file.required === false) optional.add(i)
   })
   return { selected, optional, version: project.version, useNotes: project.hasNotes, notes: '', mode: 'online' }

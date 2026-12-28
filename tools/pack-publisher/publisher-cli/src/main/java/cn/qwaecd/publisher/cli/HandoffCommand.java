@@ -190,6 +190,11 @@ final class HandoffCommand {
             }
             if (!required.equals(files))
                 throw new IOException("HANDOFF_CONTENT");
+            var settings = new ProjectSettings();
+            settings.capture(config);
+            if (!material.adoptIfMatching(base.resolve(".publisher"), url, request.root(), scan,
+                    config.getAsJsonObject("game").get("loader_version").getAsString(), settings.snapshot()))
+                warnings.add("交接文件与最近一次发布不同。请检查项目更新，核对差异后再发布。");
             return summary(material, scan);
         }
     }

@@ -57,16 +57,23 @@ final class SourceSelection {
     }
 
     /// 明确未命中只触发文件级回退，错误平台不妨碍另一平台命中。
-    void resolve(Path root, ScanResult scan, List<String> warnings, List<String> errors, ScanCommand.Progress progress)
+    void resolve(Path root, ScanResult scan, List<String> warnings, List<String> errors, ScanCommand.Progress progress,
+                 @Nullable ProjectSettings settings)
             throws InterruptedException {
-        if (resolver == null)
-            return;
         boolean noKey = false;
         @Unmodifiable List<ScanResult.Entry> queries = scan.files().stream().filter(entry -> entry.modIds() != null
                 && entry.status().equals("candidate") && !entry.reason().equals("FORCE_LOCAL")).toList();
         int completed = 0;
         for (var entry : queries) {
             progress.resolving(entry.path(), completed++, queries.size());
+            @Nullable @Unmodifiable List<PackSource> existing = settings == null ? null : settings.sources(entry);
+            if (existing != null) {
+                if (!existing.isEmpty())
+                    links.put(entry.path(), existing);
+                continue;
+            }
+            if (resolver == null)
+                continue;
             try {
                 var results = resolver.resolve(root.resolve(entry.path()), Objects.requireNonNull(entry.sha256()),
                         Objects.requireNonNull(entry.size()));

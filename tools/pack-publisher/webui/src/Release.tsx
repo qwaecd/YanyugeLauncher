@@ -71,7 +71,7 @@ function Built({ project, candidate, view, run }: Props) {
         <h2>文件差异</h2>
         <p className={s.sub}>{candidate.baseline === 'NONE'
           ? '本机没有可对比的成功记录，文件均列为新增。请在预演时核对远端版本。'
-          : `对比上次${candidate.baseline === 'STORED' ? '已存储' : '已发布'}的 ${candidate.previousVersion}（序号 ${candidate.previousRevision}）。`}</p>
+          : `对比上次${candidate.baseline === 'SYNCED' ? '同步' : candidate.baseline === 'STORED' ? '存储' : '发布'}的 ${candidate.previousVersion}（序号 ${candidate.previousRevision}）。`}</p>
         <p className={s.counts}>{['新增', '修改', '移除'].map(label =>
           <span key={label}>{label} <b>{rows.filter(r => r.change === label).length}</b></span>)}</p>
         {candidate.removed.length > 0 && <p className={s.sub}>移除表示新版清单不再包含这些文件。请确认没有漏选仍要分发的内容。</p>}

@@ -263,6 +263,8 @@ export function Buttons({ children }: { children: ReactNode }) {
 }
 
 const stages: Record<string, string> = {
+  sync: '核对团队版本与本地文件', 'sync-detail': '核对配置差异', 'apply-sync': '校验并同步项目',
+  'restore-sync': '恢复工作文件', 'cancel-sync': '返回项目',
   'choose-project': '请在本机窗口选择项目配置', 'choose-archive': '请在本机窗口选择交接包',
   import: '解密并校验交接包', open: '读取配置和发布记录', home: '返回项目选择', scan: '检查游戏文件',
   review: '返回打包设置', built: '返回文件差异', 'choose-output': '请在本机窗口选择存放项目的文件夹',

@@ -30,11 +30,13 @@ export function Warnings({ items }: { items: string[] }) {
 }
 
 export function ErrorMessage({ view, run }: { view: View; run: Run }) {
-  const error = view.error ?? view.releaseError
+  const error = view.error ?? (view.page !== 'sync' && view.releaseError)
   if (!error) return null
   return <section role="alert" tabIndex={-1} className={s.error}>
     <Status tone="fail">{view.error ? '操作未完成' : '上次发布检查未通过'}</Status> <code>{error.code}</code>
     <p>{error.message}</p>
+    {view.project && ['SYNC_REQUIRED', 'REVISION_CONFLICT', 'SYNC_CHANGED', 'SYNC_RECOVERY'].includes(error.code) &&
+      <Button kind="link" onClick={() => run('sync')}>检查项目更新</Button>}
     {view.page !== 'result' && ['PROJECT_CHANGED', 'OUTPUT_CHANGED'].includes(error.code) &&
       <Button kind="link" onClick={() => run('open')}>重新打开项目</Button>}
     {error.code === 'CANDIDATE_CHANGED' && view.page === 'review' &&

@@ -5,20 +5,20 @@ import { bytes, differences, fields, groups, pagination, toggle } from './files'
 import type { Draft } from './files'
 import s from './files.module.css'
 
-const perPage = 12
+export const perPage = 12
 const reasons: Record<string, string> = {
   MISSING: '未找到文件', PRIVATE: '发布工具的私有路径', EXCLUDED: '项目配置已排除', DISABLED: '已停用的模组',
   CHANGED: '文件已变化', UNSAFE_OR_UNREADABLE: '路径不安全或无法读取', SENSITIVE: '可能包含密钥或交接文件',
   MOD_POLICY_CONFLICT: '安装规则冲突', READ_FAILED: '读取失败', UNKNOWN_JAR: '未识别的模组，将按普通文件处理',
 }
-const policies: Record<string, string> = { preserve: '保留玩家修改', once: '仅首次添加', managed: '随整合包更新' }
+export const policies: Record<string, string> = { preserve: '保留玩家修改', once: '仅首次添加', managed: '随整合包更新' }
 const names: Record<string, string> = {
   mods: '模组', config: '配置', defaultconfigs: '默认配置', resourcepacks: '资源包', shaderpacks: '光影包',
   kubejs: '脚本', scripts: '脚本', '': '根目录',
 }
 const providers: Record<string, string> = { http: '自托管', curseforge: 'CurseForge', modrinth: 'Modrinth' }
 
-function Pages({ count, page, change }: { count: number; page: number; change: (page: number) => void }) {
+export function Pages({ count, page, change }: { count: number; page: number; change: (page: number) => void }) {
   const last = Math.ceil(count / perPage)
   const current = useRef<HTMLButtonElement>(null)
   const moveFocus = useRef(false)

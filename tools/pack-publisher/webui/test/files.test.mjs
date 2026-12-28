@@ -11,6 +11,14 @@ const files = [
   { path: 'options.txt', status: 'candidate', policy: 'once' },
 ]
 
+test('上次未勾选的文件保留在列表里，只有再次勾选才会打包', () => {
+  const scan = { files: files.map((file, index) => ({ ...file, omitted: index === 0 })) }
+  const draft = createDraft({ version: '1.0.1' }, scan)
+  equal(draft.selected.has(0), false)
+  draft.selected = toggle(draft.selected, [0], true)
+  equal(buildFields(scan.files, draft).files[0].index, 0)
+})
+
 test('文件分组与搜索保留原始索引，受保护文件始终隔离', () => {
   deepEqual([...groups(files, '', true)], [['config', [0]], ['mods', [2, 3]], ['', [5]]])
   deepEqual([...groups(files, ' mAIN ', true)], [['mods', [2]]])

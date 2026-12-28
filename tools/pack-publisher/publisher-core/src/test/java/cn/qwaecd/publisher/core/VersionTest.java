@@ -389,6 +389,54 @@ class VersionTest {
         assertThrows(SignatureException.class, history::read);
     }
 
+    /// 只在下载器边界使用本机 HTTP 替身。真实清单仍须先通过 PackSource 的 HTTPS 校验。
+    @Test
+    void syncDownloadUsesOnlyListedSources() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        String origin = "http://127.0.0.1:" + server.getAddress().getPort();
+        var visited = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        byte @Unmodifiable [] expected = Files.readAllBytes(root.resolve("input/config/a"));
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                String name = exchange.getRequestURI().getPath();
+                visited.add(name);
+                if (name.equals("/redirect")) {
+                    exchange.getResponseHeaders().add("Location", origin + "/unlisted");
+                    exchange.sendResponseHeaders(302, -1);
+                } else {
+                    exchange.sendResponseHeaders(200, expected.length);
+                    exchange.getResponseBody().write(name.equals("/corrupt") ? new byte[expected.length] : expected);
+                }
+            }
+        });
+        server.start();
+        try (var remote = new RemoteVerification(RemoteOptions.DEFAULT)) {
+            var file = new com.google.gson.JsonObject();
+            file.addProperty("path", "mods/test.jar");
+            file.addProperty("size", expected.length);
+            file.addProperty("sha256", SignedManifest.digest(expected));
+            var sources = new com.google.gson.JsonArray();
+            file.add("sources", sources);
+            for (var name : List.of("/redirect", "/corrupt", "/valid")) {
+                var source = new com.google.gson.JsonObject();
+                source.addProperty("type", "modrinth");
+                source.addProperty("url", origin + name);
+                sources.add(source);
+            }
+            Path staged = root.resolve("download");
+            remote.download(new Store(), file, staged);
+            assertEquals(List.of("/redirect", "/corrupt", "/valid"), visited);
+            assertArrayEquals(expected, Files.readAllBytes(staged));
+            sources.remove(2);
+            var failure = assertThrows(RemoteFailure.Mismatch.class,
+                    () -> remote.download(new Store(), file, root.resolve("failed")));
+            assertEquals("SHA256_MISMATCH", failure.failure.reason());
+            assertFalse(failure.failure.message().contains(origin));
+        } finally {
+            server.stop(0);
+        }
+    }
+
     /// 回环验证按对象去重，单个等长损坏即失败。
     @Test
     void remote() throws Exception {

@@ -13,11 +13,12 @@ export interface Project {
   url: string
   canBuild: boolean
   hasOutput: boolean
-  history: { revision: string; version?: string; state?: 'PUBLISHED' | 'STORED'; pending: boolean }
+  history: { revision: string; version?: string; state?: 'PUBLISHED' | 'STORED' | 'SYNCED'; pending: boolean }
   warnings: string[]
 }
 
 export interface Entry {
+  omitted?: boolean
   path: string
   status: 'candidate' | 'excluded' | 'blocked'
   reason: string
@@ -52,7 +53,7 @@ export interface Candidate {
   manifestSha256: string
   notes?: string
   unchanged: boolean
-  baseline: 'NONE' | 'STORED' | 'PUBLISHED'
+  baseline: 'NONE' | 'STORED' | 'PUBLISHED' | 'SYNCED'
   previousRevision?: string
   previousVersion?: string
   previousLoader?: string
@@ -97,7 +98,53 @@ export interface Status {
   publicError?: { message: string }
 }
 
-export type Page = 'home' | 'review' | 'built' | 'preview' | 'result'
+export interface SyncStatus {
+  state: 'EMPTY' | 'CURRENT' | 'UPDATE' | 'UNTRACKED' | 'UNAVAILABLE' | 'RECOVERY'
+  baseVersion?: string
+  remoteVersion?: string
+  baseRevision?: string
+  remoteRevision?: string
+  baseLoader?: string
+  remoteLoader?: string
+  backup?: string
+  message?: string
+}
+
+export interface SyncFile {
+  path: string
+  sha256: string
+  size: number
+  policy: string
+  kind: string
+  modIds?: string[]
+  required?: boolean
+}
+
+export interface SyncEntry {
+  index: number
+  path: string
+  field?: 'loader' | 'name' | 'version'
+  localValue?: string
+  remoteValue?: string
+  baseValue?: string
+  canCompare?: boolean
+  localOmitted?: boolean
+  differences?: { key: string; label: string; local: string; remote: string }[]
+  action: 'LOCAL' | 'BOTH' | 'ADD' | 'UPDATE' | 'REMOVE' | 'CONFLICT'
+  localChange: 'ADD' | 'REMOVE' | 'UPDATE' | 'SAME'
+  remoteChange: 'ADD' | 'REMOVE' | 'UPDATE' | 'SAME'
+  base?: SyncFile
+  local?: SyncFile
+  remote?: SyncFile
+}
+
+export interface SyncPlan extends SyncStatus {
+  plan?: string
+  entries?: SyncEntry[]
+  conflicts?: number
+}
+
+export type Page = 'home' | 'review' | 'sync' | 'built' | 'preview' | 'result'
 
 export interface View {
   page: Page
@@ -112,6 +159,8 @@ export interface View {
   notice?: string
   fingerprint?: string
   scan?: Scan
+  sync?: SyncPlan
+  syncStatus?: SyncStatus
   warnings?: string[]
   candidate?: Candidate
   plan?: Plan
@@ -131,5 +180,6 @@ export interface Task {
 }
 
 export type Action = 'choose-project' | 'choose-archive' | 'home' | 'open' | 'import' | 'folder' | 'scan' | 'review' | 'built'
+  | 'sync' | 'sync-detail' | 'apply-sync' | 'cancel-sync' | 'restore-sync'
   | 'choose-output' | 'build' | 'candidate' | 'preview' | 'publish' | 'status' | 'verify' | 'stop'
 export type Run = (action: Action, fields?: Record<string, unknown>) => Promise<void>

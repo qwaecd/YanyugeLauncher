@@ -34,6 +34,12 @@ public final class SnapshotBuilder {
     /// 构建调用方持有工作锁。只有已使用的序号影响自动递增。
     public static Result build(BuildRequest request, Map<String, List<PackSource>> sources, boolean allowUnchanged)
             throws GeneralSecurityException, IOException {
+        return build(request, sources, allowUnchanged, ProjectSnapshot.EMPTY);
+    }
+
+    /// 只有正式发布后才将本次文件选择用作新的工作基线。
+    public static Result build(BuildRequest request, Map<String, List<PackSource>> sources, boolean allowUnchanged,
+                               ProjectSnapshot snapshot) throws GeneralSecurityException, IOException {
         Path target = request.output();
         if (target.startsWith(request.input()) || request.input().startsWith(target)
                 || target.startsWith(request.work()) || request.work().startsWith(target))
@@ -47,7 +53,11 @@ public final class SnapshotBuilder {
         long floor = used == null ? 0 : used.revision();
         boolean auto = request.revision() == 0;
         long revision = auto ? (floor == Long.MAX_VALUE ? floor : floor + 1) : request.revision();
-        byte @Unmodifiable [] proposed = ManifestV1.encode(request, sources, revision);
+        var copy = WorkingCopy.at(request.work(), request.url(), request.input());
+        @Nullable String baseHash = copy.hash();
+        if (baseHash != null && (used == null || !baseHash.equals(used.hash())))
+            throw new VersionConflict("SYNC_REQUIRED");
+        byte @Unmodifiable [] proposed = ManifestV1.encode(request, sources, revision, baseHash);
         JsonObject content = SignedManifest.parse(proposed);
         if (used != null)
             used.compatible(content);
@@ -55,7 +65,8 @@ public final class SnapshotBuilder {
         @Nullable SignedManifest reuse = null;
         if (!allowUnchanged) {
             if (current != null && current.revision() >= floor && (auto || current.revision() == revision)
-                    && (current.revision() > floor || current.hash().equals(Objects.requireNonNull(used).hash()))
+                    && (current.revision() > floor ? Objects.equals(current.baseHash(), baseHash)
+                    : current.hash().equals(Objects.requireNonNull(used).hash()))
                     && current.sameContent(content))
                 reuse = current;
             else if (used != null && (auto || floor == revision) && used.sameContent(content))
@@ -79,6 +90,9 @@ public final class SnapshotBuilder {
                     local.add(hash);
                 }
             }
+            // 复用草稿也可能有新出现但未勾选的文件。只刷新草稿归属，不改动已采用版本。
+            if (current.revision() > floor)
+                copy.built(current.hash(), snapshot);
             return new Result(current.revision(), current.hash(), local.size(), local.size(), true);
         }
         Path temp = request.work().resolve("temp");
@@ -125,6 +139,8 @@ public final class SnapshotBuilder {
             Files.write(stage.resolve("manifest.json"), raw, StandardOpenOption.CREATE_NEW);
             Files.write(stage.resolve("manifest.json.sig"), signature, StandardOpenOption.CREATE_NEW);
             String fingerprint = verify(stage, anchors, request.url(), raw);
+            if (reuse == null)
+                copy.built(fingerprint, snapshot);
             install(request, stage, anchors, fingerprint, used);
             return new Result(reuse == null ? revision : reuse.revision(), fingerprint, copied.size(),
                     reusedObjects, reuse != null);

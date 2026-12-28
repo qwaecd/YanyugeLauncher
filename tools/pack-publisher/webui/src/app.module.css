@@ -12,7 +12,7 @@
 }
 .header { min-height: 90px; justify-content: space-between; gap: 12px; }
 .brand { gap: 22px; font-size: 1.0625rem; font-weight: 600; }
-.brand img { display: block; }
+.brand img { display: block; height: 36px; object-fit: contain; }
 .brand span { border-left: 1px solid var(--border); padding-left: 22px; }
 .header nav { gap: clamp(20px, 2.5vw, 40px); }
 .footer {
@@ -189,7 +189,7 @@
   .steps { margin-top: 12px; }
 }
 @media (max-width: 760px) {
-  .brand img { width: 39px; }
+  .brand img { width: 39px; height: 39px; }
   .header { min-height: 76px; }
   .header nav { gap: 4px; }
   .header nav span { display: none; }

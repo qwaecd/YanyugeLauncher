@@ -8,6 +8,8 @@
 
 ## 从输入到发布
 
+多人轮流负责同一个目标时，先阅读[团队版本同步](publisher/sync.md)。打开项目时 WebUI 会检查更新，CLI 使用 `sync`。预演和正式发布都校验签名包所基于的版本。应用同步只修改本地工作副本，发布仍单独确认。一次只安排一人发布。
+
 [COS 凭据](publisher/storage.md#cos-凭据来源)可直接写在 `publisher.toml` 或 `publish.storage_config` 引用的文件中，也可继续引用环境变量。每个连接独立选择一种方式。
 
 获准签名和发布的成员可用 [`handoff export` 和 `handoff import`](publisher/manifest-signing.md#交接发布项目) 离线交接一个目标。交接包附带 CLI 和使用说明，加密保存可编辑的输入、配置、签名密钥、实际存储凭据和订阅历史。只负责上传或验签的人员无需私钥。

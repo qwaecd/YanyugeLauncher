@@ -1,6 +1,6 @@
 import type { Candidate, View } from './model'
 
-const conflicts = new Set(['REVISION_CONFLICT', 'IDENTITY_CONFLICT', 'REMOTE_CHANGED', 'REMOTE_METADATA_LOST', 'TRANSACTION_PENDING'])
+const conflicts = new Set(['SYNC_REQUIRED', 'SYNC_RECOVERY', 'REVISION_CONFLICT', 'IDENTITY_CONFLICT', 'REMOTE_CHANGED', 'REMOTE_METADATA_LOST', 'TRANSACTION_PENDING'])
 
 export function hasConflict(view: View) {
   return conflicts.has(view.releaseError?.code ?? '')
@@ -15,6 +15,10 @@ interface Outcome {
 // 查询状态与独立复验不登记发布成功，不能据此把待公开验证的任务改成已完成。
 export function outcome(view: View, candidate: Candidate): Outcome {
   const code = view.releaseError?.code
+  if (code === 'SYNC_REQUIRED' || code === 'REVISION_CONFLICT') return {
+    title: '团队版本已变化', action: 'review',
+    advice: '发布已停止，签名包仍保留在本机。请检查项目更新，合入团队的改动后重新打包和预演。',
+  }
   if (hasConflict(view)) return {
     title: '发布已停止，请核对冲突', action: 'review',
     advice: '请先查看状态，向上次发布人核对目标、版本与发布记录。保留原包和项目目录，确认冲突原因后重新打开正确的项目。',

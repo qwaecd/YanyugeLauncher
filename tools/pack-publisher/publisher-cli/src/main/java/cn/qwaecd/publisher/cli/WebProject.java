@@ -36,6 +36,7 @@ final class WebProject {
         config = connections.load(file, selected == null ? Map.of() : Map.of("publish.target", selected), true);
         if (!connections.errors.isEmpty())
             throw new WebProblem("CONFIG_INVALID", String.join("\n", connections.errors));
+        connections.settings.apply(file, config, Map.of());
         target = new ReleaseTarget(file, config);
     }
 
@@ -80,12 +81,14 @@ final class WebProject {
     }
 
     /// 只将选择文件需要的字段传到浏览器，输入摘要和后续扫描新增的内部字段留在服务端。
-    static JsonArray entries(ScanResult result) {
+    JsonArray entries(ScanResult result) {
         var files = new JsonArray();
         for (var entry : result.files()) {
             var row = new JsonObject();
             row.addProperty("path", entry.path());
             row.addProperty("status", entry.status());
+            if (connections.settings.omitted.contains(entry.path()))
+                row.addProperty("omitted", true);
             row.addProperty("reason", entry.reason());
             if (entry.size() != null)
                 row.addProperty("size", entry.size());

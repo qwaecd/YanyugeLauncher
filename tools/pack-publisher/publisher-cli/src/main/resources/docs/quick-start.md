@@ -4,7 +4,9 @@
 
 人工操作可以在交接目录或已有项目中运行 java -jar pack-publisher.jar web。自动打开失败时，复制终端显示的本机地址与配对码。完成操作后用「退出工具」关闭服务。功能与参数见 docs commands/web。
 
-新建项目需要 Java 17，在独立项目目录中运行。下列命令均以 java -jar pack-publisher-0.2.0.jar 为前缀。
+已有项目先在网页「检查更新」或运行 sync。若同事发布了新版，先合入更新，再准备下一版。处理分歧和撤销见 docs commands/sync。一次只由一人发布。
+
+新建项目需要 Java 17，在独立项目目录中运行。下列命令均以 java -jar pack-publisher-0.3.0.jar 为前缀。
 
     --version
     init

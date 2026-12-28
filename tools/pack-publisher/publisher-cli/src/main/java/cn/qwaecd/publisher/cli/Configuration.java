@@ -36,6 +36,9 @@ final class Configuration {
     /// 字段路径对应的来源位置，不保留源文本。
     private final Map<String, String> positions = new HashMap<>();
 
+    /// 本次解析的原始设置与可复用的团队选择，独立于连接凭据。
+    final ProjectSettings settings = new ProjectSettings();
+
     /// 与可输出的配置树分离，仅向选中连接的存储适配器或加密项目交接提供凭据。
     private final transient Map<String, CosStorage.Credentials> cosCredentials = new HashMap<>();
 
@@ -265,6 +268,8 @@ final class Configuration {
 
     /// 对普通项目和交接项目应用相同的字段约束及凭据隔离规则。
     private JsonObject validate(JsonObject config, Map<String, String> overrides, boolean publicOnly) {
+        if (errors.isEmpty())
+            settings.capture(config);
         JsonObject publish = config.getAsJsonObject("publish");
         JsonObject storage = config.getAsJsonObject("storage");
         JsonObject pack = config.getAsJsonObject("pack");

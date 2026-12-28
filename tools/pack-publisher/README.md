@@ -12,13 +12,19 @@ java -jar .\pack-publisher.jar web
 
 支持已有项目或新交接包。可在网页选择打包范围、调整模组安装方式、填写版本说明、构建签名包和检查差异。预演后须单独确认发布。失败后保留原项目，读取原签名包并查看状态。操作方法见[团队上手指南](QUICKSTART.md)，完整参数见 `docs commands/web`。配对码仅限本人使用，完成后在页面退出。
 
+## 多名成员轮流发布
+
+所有发布人都应使用 0.3.0 或更高版本，并确认指向同一个存储位置和订阅地址。打开项目时网页会只读核对团队版本。先点「查看变更」，仅对有分歧的内容作选择，再点「备份并同步」。也可以从命令行执行 `sync`，按输出的计划编号处理。同步只更改本机的整合包工作文件，正式发布仍需重新打包并执行 `publish`。
+
+预演和发布都会检查签名包所基于的版本。手工提高序号不能跳过检查。旧项目没有工作基线时先同步一次。工具支持成员轮流接手，发布期间请确保只有一个人操作目标。见[操作示例](QUICKSTART.md#同步团队版本)和[同步规则与恢复](../../docs/yanyuge/server-pack/publisher/sync.md)。
+
 ## 构建和测试
 
 在本目录使用 JDK 17、Node.js 22.18+（22.x）或 24.12+ 和 npm。首次构建需要下载 Gradle 9.9.3、插件、Maven 和 npm 依赖。独立构建根据 `webui/package-lock.json` 执行 `npm ci`，检查 TypeScript 后用 Vite 生成静态资源。`check` 同时执行 Java 与前端测试。测试使用临时项目和本机回环服务，无需 HMCL、游戏实例、外网或真实凭据。
 
 ```powershell
 .\gradlew.bat clean build
-$jar = (Resolve-Path build/libs/pack-publisher-0.2.0.jar).Path
+$jar = (Resolve-Path build/libs/pack-publisher-0.3.0.jar).Path
 java -jar $jar --version
 java -jar $jar docs agent-guide
 java -jar $jar docs config-schema --json

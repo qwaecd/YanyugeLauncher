@@ -2,6 +2,10 @@
 
 [发布工具索引](../publisher-cli.md) · [验收矩阵](testing.md) · [仓库开发验证](../../development.md)
 
+## 团队轮流发布
+
+[前两个阶段](sync.md)已实现。第一阶段让签名清单记录所基于的版本，阻止旧候选覆盖新版。第二阶段提供 CLI 与网页的三方比较、冲突选择、下载复核、备份与离线恢复。沿用存储后端和玩家端 v1，不增加协作服务。不支持多人同时提交同一个目标。
+
 ## 本机 WebUI
 
 已增加 [`web` 命令](webui.md)，支持项目交接、文件选择、模组安装方式、更新说明、来源、签名构建、差异、预演、单独确认发布、状态与失败恢复。复用已验收的 CLI P0–P8 业务服务。独立工程构建时打包 React 静态资源，不改变 HMCL 根工程或玩家端协议。[早期原型](webui/PRODUCT.md)仅演示内存样例。
@@ -90,7 +94,7 @@ P3 完成[签名快照](manifest-signing.md)、自托管去重、外部公钥复
 - 仓库根以如下命令启用 [PublisherInteropTest](../../../../HMCL/src/test/java/xin/yanyuge/launcher/modpack/subscription/PublisherInteropTest.java)。仅指定已审查的本地 JAR。未设置变量时跳过该跨工程测试。连同 PackSubscriptionTest、PackManifestParserTest、PackDownloadsTest 共 101 例通过，无跳过。根工程 checkstyle 和 checkTranslations 通过。构建有 JavaFX 模块和弃用选项警告。
 
 ```powershell
-$env:YANYUGE_TEST_PUBLISHER_JAR = (Resolve-Path tools/pack-publisher/build/libs/pack-publisher-0.2.0.jar).Path
+$env:YANYUGE_TEST_PUBLISHER_JAR = (Resolve-Path tools/pack-publisher/build/libs/pack-publisher-0.3.0.jar).Path
 .\gradlew.bat :HMCL:test --rerun --tests xin.yanyuge.launcher.modpack.subscription.PublisherInteropTest --tests xin.yanyuge.launcher.modpack.subscription.PackSubscriptionTest --tests xin.yanyuge.launcher.modpack.manifest.PackManifestParserTest --tests xin.yanyuge.launcher.modpack.download.PackDownloadsTest checkstyle checkTranslations
 ```
 
@@ -149,7 +153,7 @@ $env:YANYUGE_TEST_PUBLISHER_JAR = (Resolve-Path tools/pack-publisher/build/libs/
 | `.\gradlew.bat shadowJar` | Gradle Shadow 插件生成单个 Fat JAR |
 | `.\gradlew.bat build` | 构建并生成发行 JAR |
 
-独立语义化版本由项目 `gradle.properties` 管理，从 `0.1.0` 开始。当前唯一发行物为 `build/libs/pack-publisher-0.2.0.jar`，普通模块 JAR 仅作中间产物。不生成其他发行归档。完成 MVP 验收后再决定是否进入 1.0.0。默认构建不执行外网联调。本期不增加 GitHub Actions 工作流。
+独立语义化版本由项目 `gradle.properties` 管理，从 `0.1.0` 开始。当前唯一发行物为 `build/libs/pack-publisher-0.3.0.jar`，普通模块 JAR 仅作中间产物。不生成其他发行归档。完成 MVP 验收后再决定是否进入 1.0.0。默认构建不执行外网联调。本期不增加 GitHub Actions 工作流。
 
 实现时维护子项目 README、CHANGELOG、JAR 内置中文文档、[根变更记录](../../../../CHANGELOG.md)和[维护入口](../publisher-cli.md)。仓库专题解释设计与验收，内置文档面向实际用户和 Agent。只记录确已运行的验证结果。
 

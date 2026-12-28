@@ -75,6 +75,8 @@ public record Publication(Path output, Path work, String target, String storage,
                                RemoteOptions options, @Nullable Listener listener)
             throws IOException, GeneralSecurityException, InterruptedException {
         var history = new PublicationHistory(work, url, keys);
+        if (!status && !Files.notExists(SyncFiles.pending(work), NOFOLLOW_LINKS))
+            throw new VersionConflict("SYNC_RECOVERY");
         history.read().check(candidate);
         var journal = new PublishJournal(work, url, target, destination, keys, candidate);
         var initial = MetadataPair.read(backend);
@@ -100,7 +102,8 @@ public record Publication(Path output, Path work, String target, String storage,
                 if (Arrays.equals(previous.raw(), candidate.raw())) {
                     same = true;
                     candidate = previous;
-                }
+                } else if (!previous.hash().equals(candidate.baseHash()))
+                    throw new VersionConflict("SYNC_REQUIRED");
             }
         }
         result.addProperty("metadataUnchanged", same);

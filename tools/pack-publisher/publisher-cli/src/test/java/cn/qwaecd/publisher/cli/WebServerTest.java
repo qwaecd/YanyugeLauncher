@@ -539,6 +539,155 @@ final class WebServerTest {
         }
     }
 
+    /// 两名成员共用站点。网页查看差异、选择冲突、恢复备份，旧计划不能重放。
+    @Test
+    void syncTeamChanges() throws Exception {
+        Path config = project(1, true);
+        cli("build", "--config", config.toString(), "--no-external");
+        cli("publish", "--config", config.toString());
+        Path team = Files.createDirectory(dir.resolve("other"));
+        for (String folder : List.of("mods", "kubejs", "config"))
+            Files.createDirectories(team.resolve("client").resolve(folder));
+        Path other = team.resolve("publisher.toml");
+        Files.writeString(other, Files.readString(config).replace("./keys/", "../keys/").replace("'keys/", "'../keys/")
+                .replace("./staging", "../staging"));
+        var base = cli("sync", "--config", other.toString()).getAsJsonObject("data");
+        cli("sync", "--config", other.toString(), "--apply", "--plan", base.get("plan").getAsString());
+        String theirs = "lake = 2\nenabled = false\nlimit = 10\nnote = 'team-only-text'";
+        Files.writeString(team.resolve("client/config/lake.toml"), theirs);
+        Files.delete(team.resolve("client/config/other.toml"));
+        cli("build", "--config", other.toString(), "--version", "1.0.1", "--no-external");
+        cli("publish", "--config", other.toString());
+        Path local = dir.resolve("client/config/lake.toml");
+        String mine = "lake = 3\nenabled = true\nlimit = 20\nnote = 'local-only-text'";
+        Files.writeString(local, mine);
+        try (var web = new Browser(dir)) {
+            web.state();
+            var opened = web.act("open");
+            assertEquals("UPDATE", opened.getAsJsonObject("syncStatus").get("state").getAsString());
+            var view = web.act("sync");
+            assertEquals("sync", view.get("page").getAsString());
+            var plan = view.getAsJsonObject("sync");
+            assertEquals(1, plan.get("conflicts").getAsInt());
+            assertFalse(plan.toString().contains("lake =") || plan.toString().contains("http:"));
+            var fields = new JsonObject();
+            fields.add("plan", plan.get("plan"));
+            fields.addProperty("index", "2");
+            failed(web.act("sync-detail", fields), "SYNC_DETAIL");
+            fields.addProperty("index", "1");
+            var compared = web.act("sync-detail", fields).getAsJsonObject("sync");
+            var values = compared.getAsJsonArray("entries").get(0).getAsJsonObject().getAsJsonArray("differences");
+            assertEquals(2, values.size());
+            assertEquals("enabled", values.get(0).getAsJsonObject().get("key").getAsString());
+            assertFalse(compared.toString().contains("-only-text"));
+            fields.remove("index");
+            fields.add("choices", new JsonObject());
+            failed(web.act("apply-sync", fields), "SYNC_CONFLICT");
+            fields.getAsJsonObject("choices").addProperty("1", "remote");
+            var synced = web.act("apply-sync", fields);
+            assertFalse(synced.has("error"), () -> String.valueOf(synced.get("error")));
+            assertEquals("review", synced.get("page").getAsString());
+            assertTrue(synced.has("scan"));
+            assertEquals(theirs, Files.readString(local));
+            assertTrue(Files.notExists(local.resolveSibling("other.toml")));
+            assertEquals("backup", Files.readString(local.resolveSibling("skip.bak")));
+            failed(web.act("apply-sync", fields), "SYNC_CHANGED");
+            var undo = new JsonObject();
+            undo.add("backup", synced.getAsJsonObject("syncStatus").get("backup"));
+            Files.move(dir.resolve("staging/main/manifest.json.sig"), dir.resolve("saved.sig"));
+            var unavailable = web.act("open").getAsJsonObject("syncStatus");
+            assertEquals("UNAVAILABLE", unavailable.get("state").getAsString());
+            assertEquals(undo.get("backup"), unavailable.get("backup"));
+            var restored = web.act("restore-sync", undo);
+            assertFalse(restored.has("error"), () -> String.valueOf(restored.get("error")));
+            assertEquals(mine, Files.readString(local));
+            assertEquals("another = true", Files.readString(local.resolveSibling("other.toml")));
+        }
+    }
+
+    /// 复用未发布的相同签名包时，仍须记住最后一次扫描明确未勾选的文件。
+    @Test
+    void syncReusedDraftKeepsLatestSelection() throws Exception {
+        Path config = project(1, true);
+        try (var web = new Browser(dir)) {
+            web.state();
+            var first = web.act("build", selection(web.act("open"))).getAsJsonObject("candidate");
+            Files.writeString(dir.resolve("client/config/later.toml"), "later = true");
+            web.act("open");
+            var reused = web.act("build", selection(web.act("scan"))).getAsJsonObject("candidate");
+            assertEquals(first.get("manifestSha256"), reused.get("manifestSha256"));
+            assertFalse(web.publish(web.act("preview")).has("error"));
+        }
+        cli("build", "--config", config.toString(), "--no-external", "--version", "2.2");
+        assertFalse(Files.readString(dir.resolve("dist/staging/manifest.json")).contains("config/later.toml"));
+        assertTrue(Files.exists(dir.resolve("client/config/later.toml")));
+    }
+
+    /// 网页中未勾选的文件不能在交替发布时意外进入 CLI 产物。接收方也应沿用实际签名的模组策略。
+    @Test
+    void syncPreviouslyOmitted() throws Exception {
+        Path config = project(1, true);
+        try (var web = new Browser(dir)) {
+            web.state();
+            web.act("build", selection(web.act("open")));
+            assertFalse(web.publish(web.act("preview")).has("error"));
+            Path team = Files.createDirectory(dir.resolve("other"));
+            Path other = team.resolve("publisher.toml");
+            Files.writeString(other, Files.readString(config).replace("./keys/", "../keys/").replace("'keys/", "'../keys/")
+                    .replace("./staging", "../staging"));
+            var first = cli("sync", "--config", other.toString()).getAsJsonObject("data");
+            cli("sync", "--config", other.toString(), "--apply", "--plan", first.get("plan").getAsString());
+            Files.writeString(team.resolve("client/config/other.toml"), "another = false");
+            cli("build", "--config", other.toString(), "--version", "2.2", "--no-external");
+            cli("publish", "--config", other.toString());
+            var plan = web.act("sync").getAsJsonObject("sync");
+            assertEquals(1, plan.get("conflicts").getAsInt());
+            var entry = plan.getAsJsonArray("entries").get(0).getAsJsonObject();
+            assertEquals("config/other.toml", entry.get("path").getAsString());
+            assertTrue(entry.has("localOmitted") && entry.get("localOmitted").getAsBoolean());
+            var fields = new JsonObject();
+            fields.add("plan", plan.get("plan"));
+            var choices = new JsonObject();
+            choices.addProperty("1", "local");
+            fields.add("choices", choices);
+            var synced = web.act("apply-sync", fields);
+            var files = synced.getAsJsonObject("scan").getAsJsonArray("files");
+            assertTrue(files.get(index(synced, "config/other.toml")).getAsJsonObject().get("omitted").getAsBoolean());
+            assertTrue(files.get(index(synced, "mods/test.jar")).getAsJsonObject().get("required").getAsBoolean());
+            cli("build", "--config", config.toString(), "--no-external", "--version", "2.3");
+            String candidate = Files.readString(dir.resolve("dist/staging/manifest.json"));
+            assertFalse(candidate.contains("config/other.toml"));
+            assertEquals("another = true", Files.readString(dir.resolve("client/config/other.toml")));
+        }
+    }
+
+    /// 在旧网页仍保留勾选时，终端合入了同名但更高序号的新版。旧勾选不能遗漏新加入的文件。
+    @Test
+    void syncFromTerminalInvalidatesOpenSelection() throws Exception {
+        Path config = project(1, true);
+        cli("build", "--config", config.toString(), "--no-external");
+        cli("publish", "--config", config.toString());
+        try (var web = new Browser(dir)) {
+            web.state();
+            web.act("open");
+            var old = selection(web.act("scan"));
+            Path team = Files.createDirectory(dir.resolve("team"));
+            Path other = team.resolve("publisher.toml");
+            Files.writeString(other, Files.readString(config).replace("./keys/", "../keys/").replace("'keys/", "'../keys/")
+                    .replace("./staging", "../staging"));
+            var baseline = cli("sync", "--config", other.toString()).getAsJsonObject("data");
+            cli("sync", "--config", other.toString(), "--apply", "--plan", baseline.get("plan").getAsString());
+            Files.writeString(team.resolve("client/config/new.toml"), "enabled = true");
+            cli("build", "--config", other.toString(), "--no-external");
+            cli("publish", "--config", other.toString());
+            var update = cli("sync", "--config", config.toString()).getAsJsonObject("data");
+            assertEquals(update.get("baseVersion"), update.get("remoteVersion"));
+            cli("sync", "--config", config.toString(), "--apply", "--plan", update.get("plan").getAsString());
+            failed(web.act("build", old), "PROJECT_CHANGED");
+            assertTrue(Files.exists(dir.resolve("client/config/new.toml")));
+        }
+    }
+
     /// 公开验证失败不会误报成功。重启到仅有公钥的项目后，使用原候选恢复，不提高序号。
     @Test
     void publicRecovery() throws Exception {
