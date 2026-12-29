@@ -25,6 +25,48 @@ tasks.withType<JavaCompile>().configureEach {
     options.release.set(17)
 }
 
+// 工具自带静态界面。只在独立工程构建阶段需要 Node，不启动 Vite 开发服务器。
+val web = rootProject.layout.projectDirectory.dir("webui")
+val npm = if (System.getProperty("os.name").startsWith("Windows")) "npm.cmd" else "npm"
+val offline = gradle.startParameter.isOffline
+val installWeb = tasks.register<Exec>("installWeb") {
+    workingDir(web)
+    inputs.files(web.file("package.json"), web.file("package-lock.json"))
+    outputs.dir(web.dir("node_modules"))
+    commandLine(npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund")
+    if (offline) args("--offline")
+}
+
+val bundleWeb = tasks.register<Exec>("bundleWeb") {
+    dependsOn(installWeb)
+    workingDir(web)
+    inputs.files(web.file("package.json"), web.file("package-lock.json"), web.file("tsconfig.json"), web.file("index.html"))
+    inputs.dir(web.dir("src"))
+    inputs.dir(web.dir("public"))
+    outputs.dir(web.dir("dist"))
+    commandLine(npm, "run", "build")
+}
+
+val testWeb = tasks.register<Exec>("testWeb") {
+    dependsOn(installWeb)
+    workingDir(web)
+    commandLine(npm, "test")
+}
+
+tasks.check {
+    dependsOn(testWeb)
+}
+
+tasks.processResources {
+    from(bundleWeb) { into("webui") }
+    for (module in listOf("react", "react-dom", "scheduler")) {
+        from(web.file("node_modules/$module/LICENSE")) {
+            into("META-INF")
+            rename { "$module-LICENSE.txt" }
+        }
+    }
+}
+
 tasks.test {
     useJUnitPlatform { excludeTags("cos") }
     val jar = tasks.shadowJar.flatMap { it.archiveFile }

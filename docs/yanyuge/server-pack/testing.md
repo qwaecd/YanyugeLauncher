@@ -4,6 +4,22 @@
 
 ## 当前验收范围与复测入口
 
+### 手动检查更新
+
+用本机发布工具 JAR 设置 `YANYUGE_TEST_PUBLISHER_JAR`，在根目录运行以下检查。此次 229 项测试全部通过，无跳过，包含发布工具回环互操作。另核对了开发版 EXE 内嵌的 JAR、入口类和 SHA-256。
+
+```powershell
+.\gradlew.bat :HMCL:test --rerun --tests "xin.yanyuge.launcher.modpack.*Pack*Test" --tests xin.yanyuge.launcher.modpack.subscription.PublisherInteropTest :HMCL:makeExecutables checkstyle checkTranslations --offline --continue
+```
+
+`PackSubscriptionTest.manual*` 使用临时实例、回环签名服务和独立 JavaFX 场景，覆盖原订阅地址、无变化、同名新序号、确认前不写入、确认后不重复请求清单、文件变化、坏签名、受损订阅、游戏占用后重试、加载器修复与弹窗按钮。`authoringInstance` 还覆盖组包只读和确认前切入组包模式。`ordinaryAndServer` 检查普通实例和上游 Server 类型的识别结果。`PackBuildTest` 隔离验证开发与正式构建的信任范围。
+
+发版前在隔离工作区复核列表和详情两个实际入口，尤其是操作未选中的实例、关闭启动检查、更新后版本标签刷新，以及其他整合包仍打开导入向导。本次未用正式签名构建连接生产订阅。
+
+### 组包模式
+
+组包模式的构建隔离、切换和文件保护见 `PackBuildTest`、`PackSubscriptionTest.authoringInstance`、`PackUpdateTest.editorPermissions`。独立 JAR 互操作和本机界面见[发布工具验收](publisher/testing.md#测试实例协作组包)。实际发给成员前，用隔离工作区复核首页双入口、窄窗口的订阅确认、实例设置切换、游玩与组包各自的模组操作，以及退出模式后更新。
+
 以下各阶段记录保留当时的测试边界。P9 的统计早于取消修复，不能用它代表后续提交的全量测试结果。人工确认覆盖下载期间取消及游戏启动，真实客户端包进服、跨版升级、生产信任链和回退仍按[上线检查](deployment.md)逐项验收。
 
 ### P10 加载器换版验收

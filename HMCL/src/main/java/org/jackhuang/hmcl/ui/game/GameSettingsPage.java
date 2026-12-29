@@ -148,6 +148,8 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
         readOnlySettingsHint.setVisible(false);
         readOnlySettingsHint.setManaged(false);
         rootPane.getChildren().add(readOnlySettingsHint);
+        if (!isPresetSetting && xin.yanyuge.launcher.Distribution.DEVELOPMENT)
+            rootPane.getChildren().add(new xin.yanyuge.launcher.modpack.subscription.PackAuthoringPane(gameInstance));
 
         var basicSettings = new ComponentList();
         var gameSettings = new ComponentList();

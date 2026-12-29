@@ -78,6 +78,7 @@ public final class PackUpdate {
     static PackStorage gameLease(DefaultGameInstance instance) throws IOException {
         var lease = new PackStorage(instance);
         try {
+            PackAuthoring.checkSync(lease);
             if (!Files.notExists(lease.home.resolve("active"), NOFOLLOW_LINKS))
                 throw new IOException("Unfinished pack update");
             return lease;
@@ -165,6 +166,9 @@ public final class PackUpdate {
             lease = storage;
             checkIdle();
             PackGame.checkIdle(storage);
+            PackAuthoring.checkSync(storage);
+            if (PackAuthoring.active(instance, requested.installed()))
+                throw new IOException("Instance is being edited");
             admitted = true;
             try {
                 PackJournal.recover(storage, instance, trust, checkpoint);

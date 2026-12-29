@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>整合包发布工具 · 烟雨阁</title>
+  <link rel="icon" href="../../../../../HMCL/src/main/resources/yanyuge/yanyuge-mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap topbar">
+      <div class="identity">
+        <picture>
+          <source media="(max-width: 700px)" srcset="../../../../../HMCL/src/main/resources/yanyuge/yanyuge-mark.svg">
+          <img src="../../../../../HMCL/src/main/resources/yanyuge/yanyuge-horizontal.svg" alt="烟雨阁">
+        </picture>
+        <strong>整合包发布工具</strong>
+      </div>
+      <div class="tools">
+        <button data-action="scenes" aria-haspopup="dialog"><span data-icon="sliders"></span>演示场景<span id="scene" class="wide"></span><span data-icon="down"></span></button>
+        <button data-action="help" aria-haspopup="dialog" aria-label="使用帮助"><span data-icon="help"></span><span class="wide">使用帮助</span></button>
+        <button data-action="reset" aria-haspopup="dialog" aria-label="重新开始"><span data-icon="reset"></span><span class="wide">重新开始</span></button>
+      </div>
+    </div>
+  </header>
+  <div class="wrap shell">
+    <nav aria-label="发布流程"><ol id="steps"></ol></nav>
+    <main id="view"><noscript>请启用 JavaScript 体验本地演示。</noscript></main>
+    <footer>
+      <span><span data-icon="monitor"></span>本地演示 · 仅使用示例数据，不会读取项目或上传文件</span>
+      <button class="link" data-action="recovery">体验失败恢复<span data-icon="arrow"></span></button>
+    </footer>
+  </div>
+  <dialog aria-labelledby="dialog-title"></dialog>
+</body>
+</html>

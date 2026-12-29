@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package xin.yanyuge.launcher.modpack.subscription;
 
+import com.jfoenix.controls.JFXButton;
+import com.jfoenix.controls.JFXDialogLayout;
+import javafx.application.Platform;
 import javafx.beans.value.ChangeListener;
 import javafx.beans.value.ObservableValue;
 import org.jackhuang.hmcl.game.*;
@@ -10,6 +13,7 @@ import org.jackhuang.hmcl.task.Schedulers;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.task.TaskExecutor;
 import org.jackhuang.hmcl.ui.Controllers;
+import org.jackhuang.hmcl.ui.construct.DialogCloseEvent;
 import org.jackhuang.hmcl.ui.construct.MessageDialogPane;
 import org.jackhuang.hmcl.ui.instances.Instances;
 import org.jetbrains.annotations.NotNullByDefault;
@@ -39,6 +43,17 @@ public final class PackLaunch {
 
     /// A manual installation may coexist with any selection. Automatic installation requires an empty snapshot.
     public void start(boolean manual, Runnable choose) {
+        start(manual, false, choose);
+    }
+
+    /// A separate manual route never substitutes the production directory for missing test settings.
+    public void startTest() {
+        if (Distribution.DEVELOPMENT)
+            start(true, true, () -> {});
+    }
+
+    /// Share the repository load and double-click guard across both menu actions.
+    private void start(boolean manual, boolean test, Runnable choose) {
         if (pending) {
             if (installing != null && installing.isCancelled())
                 Controllers.showToast(text("上次安装正在清理，请稍后重试。", "Installation cleanup is still in progress. Please retry shortly."));
@@ -52,7 +67,7 @@ public final class PackLaunch {
                 return;
             @Nullable HMCLGameInstance selected = repository.getSelectedInstance();
             route(manual, repository.getSnapshot().getInstanceCount(), selected,
-                    Instances::launch, choose, () -> install(repository, () -> start(manual, choose)));
+                    Instances::launch, choose, () -> install(repository, manual, test, () -> start(manual, test, choose)));
         });
     }
 
@@ -87,10 +102,14 @@ public final class PackLaunch {
     }
 
     /// Resolve the first-install choice once. A shared workspace cannot silently start a test pack.
-    private void install(HMCLGameRepository repository, Runnable retry) {
+    private void install(HMCLGameRepository repository, boolean manual, boolean test, Runnable retry) {
         try {
-            var settings = PackSettings.firstInstall();
+            var settings = manual && !test ? PackSettings.DEFAULT : PackSettings.firstInstall();
             @Nullable PackSettings.Subscription source = settings.custom();
+            if (test && source == null) {
+                configureTest(repository);
+                return;
+            }
             if (source == null) {
                 if (!Distribution.PACK_ROOT.endsWith("/"))
                     throw new GeneralSecurityException("Missing pack root");
@@ -107,7 +126,7 @@ public final class PackLaunch {
                     "Check the test address and key fingerprint before installing and launching the game.")
                     + "\n\n" + source.directory() + "\nSHA-256  " + source.fingerprint();
             pending = true;
-            Controllers.dialog(new MessageDialogPane.Builder(message, title(), MessageDialogPane.MessageType.WARNING)
+            Controllers.dialog(new MessageDialogPane.Builder(message, text("安装测试整合包", "Install test pack"), MessageDialogPane.MessageType.WARNING)
                     .plainText().addAction(text("安装测试包", "Install test pack"), () -> {
                         pending = false;
                         if (GameDirectoryManager.getSelectedRepository() != repository || !settings.equals(PackSettings.current()))
@@ -121,6 +140,25 @@ public final class PackLaunch {
                     ? text("整合包地址或公钥无效，请检查启动器设置。", "Check the pack address and key in launcher settings.")
                     : text("发行版尚未正确配置整合包地址或公钥。", "Invalid or missing pack address or release key."), retry);
         }
+    }
+
+    /// Reuse the settings editor on first use. Saving still requires the separate fingerprint confirmation.
+    private void configureTest(HMCLGameRepository repository) {
+        var dialog = new JFXDialogLayout();
+        var editor = new PackSettingsPane(SettingsManager.settings(), () -> {
+            dialog.fireEvent(new DialogCloseEvent());
+            Platform.runLater(() -> {
+                if (GameDirectoryManager.getSelectedRepository() == repository)
+                    startTest();
+            });
+        });
+        editor.setPrefWidth(500);
+        dialog.setBody(editor);
+        var cancel = new JFXButton(text("取消", "Cancel"));
+        cancel.getStyleClass().add("dialog-cancel");
+        cancel.setOnAction(event -> dialog.fireEvent(new DialogCloseEvent()));
+        dialog.setActions(cancel);
+        Controllers.dialog(dialog);
     }
 
     /// Refresh failures retry only the already published ID, never install a second copy.

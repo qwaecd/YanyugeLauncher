@@ -7,12 +7,16 @@ import org.jetbrains.annotations.Unmodifiable;
 import javax.net.ssl.SSLException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.ConnectException;
 import java.net.ProxySelector;
 import java.net.URI;
 import java.net.UnknownHostException;
 import java.net.http.*;
 import java.nio.channels.UnresolvedAddressException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.PublicKey;
@@ -28,9 +32,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static cn.qwaecd.publisher.core.MetadataPair.*;
 import static cn.qwaecd.publisher.core.RemoteFailure.*;
 
-/// 独立校验、发布和状态查询共用的匿名 GET。禁止重定向，不落盘。
+/// 匿名 GET 禁止重定向。只有项目同步可以将核对过的来源写入独占暂存文件。
 @NotNullByDefault
-final class RemoteVerification {
+final class RemoteVerification implements AutoCloseable {
     /// 不共享平台客户端、认证或 Cookie。
     private final HttpClient client;
     /// 当前命令的连接及读取预算。
@@ -39,7 +43,7 @@ final class RemoteVerification {
     private final ScheduledExecutorService timeouts = Executors.newSingleThreadScheduledExecutor();
 
     /// 显式代理只绑定当前客户端。
-    private RemoteVerification(RemoteOptions options) {
+    RemoteVerification(RemoteOptions options) {
         this.options = options;
         var builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(options.connectSeconds()))
                 .followRedirects(HttpClient.Redirect.NEVER);
@@ -163,20 +167,72 @@ final class RemoteVerification {
     private void fetch(String path, URI uri, long size, String hash)
             throws IOException, InterruptedException, GeneralSecurityException {
         read(path, uri, stream -> {
-            var digest = MessageDigest.getInstance("SHA-256");
-            byte[] buffer = new byte[65536];
-            long received = 0;
-            for (int n; (n = stream.read(buffer)) != -1;) {
-                received += n;
-                if (received > size)
-                    throw new Mismatch(path, "SIZE_MISMATCH", "响应体超过预期的 " + size + " 字节");
-                digest.update(buffer, 0, n);
-            }
-            if (received != size)
-                throw new Mismatch(path, "SIZE_MISMATCH", "期望 " + size + " 字节，实际 " + received + " 字节");
-            if (!hash.equals(HexFormat.of().formatHex(digest.digest())))
-                throw new Mismatch(path, "SHA256_MISMATCH", "SHA-256 与已验签快照不符");
+            transfer(path, size, hash, stream, OutputStream.nullOutputStream());
             return true;
         });
+    }
+
+    /// 同步自托管对象直接读取选中的存储，平台文件只使用签名清单中的精确 HTTPS 来源。
+    void download(StorageBackend backend, com.google.gson.JsonObject file, Path output)
+            throws IOException, InterruptedException, GeneralSecurityException {
+        String path = file.get("path").getAsString();
+        String hash = file.get("sha256").getAsString();
+        long size = file.get("size").getAsLong();
+        if (SnapshotChecks.local(file)) {
+            try (var stream = content(backend, path, hash);
+                 var out = Files.newOutputStream(output, StandardOpenOption.CREATE_NEW)) {
+                transfer(path, size, hash, stream, out);
+            }
+            return;
+        }
+        var sources = file.getAsJsonArray("sources");
+        for (int index = 0; index < sources.size(); index++) {
+            var uri = URI.create(sources.get(index).getAsJsonObject().get("url").getAsString());
+            try (var out = Files.newOutputStream(output, StandardOpenOption.CREATE_NEW)) {
+                read(path, uri, stream -> {
+                    transfer(path, size, hash, stream, out);
+                    return true;
+                });
+                return;
+            } catch (Unavailable | Mismatch error) {
+                if (index + 1 == sources.size())
+                    throw error;
+                Files.deleteIfExists(output);
+            }
+        }
+    }
+
+    /// 自托管对象缺失时用已验签的相对路径定位，底层存储位置和异常不会传给用户。
+    static InputStream content(StorageBackend backend, String path, String hash) throws IOException {
+        try {
+            return backend.read(ManifestV1.object(hash));
+        } catch (java.nio.file.NoSuchFileException e) {
+            throw new Unavailable(path, "MISSING_OBJECT", "团队存储中缺少此文件，请联系上次发布人用原包补齐。");
+        }
+    }
+
+    /// 先限制长度，再逐块写入校验。失败的部分文件不可进入工作目录。
+    private static void transfer(String path, long size, String hash, InputStream stream, OutputStream out)
+            throws IOException, GeneralSecurityException {
+        var digest = MessageDigest.getInstance("SHA-256");
+        byte[] buffer = new byte[65536];
+        long received = 0;
+        for (int n; (n = stream.read(buffer)) != -1;) {
+            if (n > size - received)
+                throw new Mismatch(path, "SIZE_MISMATCH", "响应体超过预期的 " + size + " 字节");
+            received += n;
+            digest.update(buffer, 0, n);
+            out.write(buffer, 0, n);
+        }
+        if (received != size)
+            throw new Mismatch(path, "SIZE_MISMATCH", "期望 " + size + " 字节，实际 " + received + " 字节");
+        if (!hash.equals(HexFormat.of().formatHex(digest.digest())))
+            throw new Mismatch(path, "SHA256_MISMATCH", "SHA-256 与已验签快照不符");
+    }
+
+    /// 操作完成后释放本次会话的计时线程。
+    @Override
+    public void close() {
+        timeouts.shutdownNow();
     }
 }

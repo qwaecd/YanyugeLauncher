@@ -1,6 +1,7 @@
 package cn.qwaecd.publisher.core;
 
 import org.jetbrains.annotations.NotNullByDefault;
+import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Unmodifiable;
 
 import com.google.gson.*;
@@ -45,6 +46,8 @@ record SignedManifest(byte @Unmodifiable [] raw, byte @Unmodifiable [] signature
             }
             JsonObject json = JsonParser.parseString(text).getAsJsonObject();
             require(number(json, "schemaVersion") == 1 && number(json, "revision") > 0);
+            if (json.has("baseManifestSha256"))
+                require(text(json, "baseManifestSha256").matches("[0-9a-f]{64}"));
             for (String key : List.of("id", "name", "version"))
                 text(json, key);
             if (json.has("publishedAt"))
@@ -158,7 +161,12 @@ record SignedManifest(byte @Unmodifiable [] raw, byte @Unmodifiable [] signature
         return json.get("revision").getAsLong();
     }
 
-    /// 只忽略自动生成的时间和序号，保留来源顺序及全部策略。
+    /// 原始清单的父版本随签名跨机传递。首版及旧版工具生成的清单可能没有此字段。
+    @Nullable String baseHash() {
+        return json.has("baseManifestSha256") ? json.get("baseManifestSha256").getAsString() : null;
+    }
+
+    /// 忽略自动生成的时间、序号和发布谱系，保留来源顺序及全部策略。
     boolean sameContent(JsonObject proposed) {
         return business(json).equals(business(proposed));
     }
@@ -167,7 +175,7 @@ record SignedManifest(byte @Unmodifiable [] raw, byte @Unmodifiable [] signature
     private static JsonObject business(JsonObject manifest) {
         JsonObject result = new JsonObject();
         manifest.asMap().forEach((key, value) -> {
-            if (!key.equals("publishedAt") && !key.equals("revision"))
+            if (!key.equals("publishedAt") && !key.equals("revision") && !key.equals("baseManifestSha256"))
                 result.add(key, value);
         });
         return result;
@@ -181,6 +189,20 @@ record SignedManifest(byte @Unmodifiable [] raw, byte @Unmodifiable [] signature
             case "neoforge", "forge", "fabric" -> loader.remove("version");
         }
         return game;
+    }
+
+    /// 交接和同步在加载文件之前校验订阅身份，加载器换版遵守与构建相同的约束。
+    void checkIdentity(String id, String minecraft, String loader, String loaderVersion) throws VersionConflict {
+        var config = new JsonObject();
+        config.addProperty("id", id);
+        var game = new JsonObject();
+        game.addProperty("minecraft", minecraft);
+        var component = new JsonObject();
+        component.addProperty("type", loader);
+        component.addProperty("version", loaderVersion);
+        game.add("loader", component);
+        config.add("game", game);
+        compatible(config);
     }
 
     /// 历史遍历没有顺序，此处只比较固定身份。构建和发布另外检查序号及同序号原始字节。

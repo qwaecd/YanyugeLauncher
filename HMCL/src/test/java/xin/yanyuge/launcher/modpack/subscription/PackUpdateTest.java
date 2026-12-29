@@ -504,6 +504,32 @@ class PackUpdateTest {
                 .filter(file -> file.getFile().getFileName().toString().equals(name)).findFirst().orElseThrow();
     }
 
+    /// An editor may replace managed mods. Switching back restores protection and invalidates pending update plans.
+    @Test
+    void editorPermissions() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(xin.yanyuge.launcher.Distribution.DEVELOPMENT);
+        var source = PackSettings.Subscription.parse(old.directory().toString(),
+                Base64.getEncoder().encodeToString(key.getPublic().getEncoded()));
+        var scoped = PackTrust.custom(source);
+        var file = archive("core.jar", "actual");
+        store.saveInstalled(release(2, archiveEntry(file, "\"actual\"", true)));
+        var core = scanned("core.jar");
+        var update = new PackUpdate(instance, scoped, () -> false);
+        var plan = update.plan(scoped.reverify(release(3)));
+        assertFalse(PackModAccess.load(instance, List.of(core), scoped).canWrite(file));
+        PackAuthoring.set(instance, scoped, true);
+        var access = PackModAccess.load(instance, List.of(core), scoped);
+        assertTrue(access.canWrite(file));
+        assertTrue(access.allows(core, Action.REMOVE_OR_REPLACE));
+        assertEquals("Instance is being edited",
+                assertThrows(IOException.class, () -> update.apply(manager, plan).run()).getMessage());
+        assertTrue(Files.isRegularFile(file));
+        Files.writeString(home.resolve("authoring.json"), "{}");
+        assertSame(PackModAccess.READ_ONLY, PackModAccess.load(instance, List.of(core), scoped));
+        PackAuthoring.set(instance, scoped, false);
+        assertFalse(PackModAccess.load(instance, List.of(core), scoped).canWrite(file));
+    }
+
     /// Mixed selections skip protected rows before deletion, checking updates and disabling.
     @Test
     void managedSelection() throws Exception {

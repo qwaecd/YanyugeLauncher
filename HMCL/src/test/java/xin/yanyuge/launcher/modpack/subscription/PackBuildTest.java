@@ -41,6 +41,7 @@ class PackBuildTest {
                     probe.getMethod("productionDirectory").invoke(null));
             assertEquals(!build.equals("release"), probe.getMethod("acceptsDevelopmentKey").invoke(null));
             assertEquals(build.equals("development"), probe.getMethod("customSubscription").invoke(null));
+            assertEquals(build.equals("development"), probe.getMethod("authoring").invoke(null));
         }
     }
 
@@ -50,6 +51,14 @@ class PackBuildTest {
         /// Confirm the resource was read instead of accepting the launcher's fallback value.
         public static String identity() {
             return JarUtils.getAttribute("yanyuge.build", "missing");
+        }
+
+        /// Neither production nor an unscoped signature may enter authoring, regardless of the build.
+        public static boolean authoring() {
+            URI directory = URI.create("https://example.com/test/");
+            if (PackAuthoring.enabledFor(PackSettings.MAIN, true) || PackAuthoring.enabledFor(directory, false))
+                throw new AssertionError();
+            return PackAuthoring.enabledFor(directory, true);
         }
 
         /// Even an already populated workspace must not enable custom installs or updates in CI or release builds.

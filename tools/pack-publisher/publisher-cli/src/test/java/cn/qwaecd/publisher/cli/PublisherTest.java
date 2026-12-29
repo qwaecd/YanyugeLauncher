@@ -93,6 +93,637 @@ class PublisherTest {
         invoke(7, "publish", "--config", project);
     }
 
+    /// 将第一版交给同事，双方在不同工作目录使用同一测试站点。两人均未修改过另一方的项目。
+    private Path shareProject() throws Exception {
+        Path file = template();
+        client(dir);
+        invoke(0, "keygen", "--output", dir.resolve("sender").toString());
+        Files.writeString(file, Files.readString(file).replace("private_key_env = \"PACK_PRIVATE_KEY_PATH\"",
+                "private_key_file = 'sender/private-key.pem'").replace("./keys/", "./sender/"));
+        invoke(0, "build", "--no-external", "--config", file.toString());
+        invoke(0, "publish", "--config", file.toString());
+        String password = java.util.UUID.randomUUID().toString();
+        transfer(dir, 0, password, "export", "--config", file.toString(), "--output", "team.zip");
+        transfer(dir, 0, password, "import", "--input", "team.zip", "--output", "colleague");
+        Path storage = dir.resolve("colleague/secrets/storage.toml");
+        Files.writeString(storage, Files.readString(storage).replace("../staging", "../../staging"));
+        return file;
+    }
+
+    /// 与团队交替发布时，提前打好且手工跳号的旧项目不能覆盖同事刚提交的版本。
+    @Test
+    void staleParentBlocksPublication() throws Exception {
+        Path file = shareProject();
+        Files.writeString(file, Files.readString(file).replace("revision = \"auto\"", "revision = 9"));
+        Files.writeString(dir.resolve("client/config/mine.toml"), "mine = true");
+        invoke(0, "build", "--no-external", "--version", "1.0.2", "--config", file.toString());
+        invoke(0, "publish", "--dry-run", "--config", file.toString());
+        Path other = dir.resolve("colleague/publisher.toml");
+        Files.writeString(other.resolveSibling("client/config/team.toml"), "team = true");
+        invoke(0, "build", "--no-external", "--version", "1.0.1", "--config", other.toString());
+        invoke(0, "publish", "--config", other.toString());
+        Path site = dir.resolve("staging/main/manifest.json");
+        String newer = Files.readString(site);
+        assertTrue(newer.contains("config/team.toml"));
+        for (boolean dry : List.of(true, false)) {
+            var response = dry ? invoke(7, "publish", "--dry-run", "--config", file.toString())
+                    : invoke(7, "publish", "--config", file.toString());
+            assertEquals("SYNC_REQUIRED", response.getAsJsonArray("errors").get(0).getAsJsonObject().get("code").getAsString());
+            assertEquals(newer, Files.readString(site));
+        }
+    }
+
+    /// 交接在发布后又被编辑的输入时，历史只能提供序号，不能证明接手人已经采用最新文件。
+    @Test
+    void historyAloneCannotAuthorizeOverwrite() throws Exception {
+        Path file = shareProject();
+        Files.writeString(dir.resolve("client/config/中文/test.toml"), "unsaved = true");
+        String password = java.util.UUID.randomUUID().toString();
+        transfer(dir, 0, password, "export", "--config", file.toString(), "--output", "unsaved.zip");
+        transfer(dir, 0, password, "import", "--input", "unsaved.zip", "--output", "another");
+        Path storage = dir.resolve("another/secrets/storage.toml");
+        Files.writeString(storage, Files.readString(storage).replace("../staging", "../../staging"));
+        String project = dir.resolve("another/publisher.toml").toString();
+        invoke(0, "build", "--no-external", "--version", "1.0.1", "--config", project);
+        assertEquals("SYNC_REQUIRED", invoke(7, "publish", "--dry-run", "--config", project)
+                .getAsJsonArray("errors").get(0).getAsJsonObject().get("code").getAsString());
+    }
+
+    /// 同事发布一个只在站点和其工作目录中存在的更新。
+    private Path teamUpdate() throws Exception {
+        Path file = shareProject();
+        Path other = dir.resolve("colleague/publisher.toml");
+        Files.writeString(other.resolveSibling("client/config/中文/test.toml"), "example = 2");
+        Files.writeString(other.resolveSibling("client/config/team.toml"), "team = true");
+        invoke(0, "build", "--no-external", "--version", "1.0.1", "--config", other.toString());
+        invoke(0, "publish", "--config", other.toString());
+        return file;
+    }
+
+    /// 使用启动器保存的原始签名材料和实例标记，在项目之外构造独立的游戏目录。
+    static Path editor(Path root, Path site, Path publicKey, String url) throws Exception {
+        Path state = Files.createDirectories(root.resolve(".hmcl/state/yanyuge-pack"));
+        if (Files.notExists(state.resolve("instance.lock")))
+            Files.createFile(state.resolve("instance.lock"));
+        var data = new JsonObject();
+        var envelope = new JsonObject();
+        var marker = new JsonObject();
+        var sha = java.security.MessageDigest.getInstance("SHA-256");
+        var hex = java.util.HexFormat.of();
+        byte @Unmodifiable [] raw = Files.readAllBytes(site.resolve("manifest.json"));
+        var signed = JsonParser.parseString(new String(raw, UTF_8)).getAsJsonObject();
+        data.addProperty("directory", url);
+        data.add("id", signed.get("id"));
+        data.addProperty("json", new String(raw, UTF_8));
+        data.addProperty("signature", java.util.Base64.getEncoder().encodeToString(Files.readAllBytes(site.resolve("manifest.json.sig"))));
+        envelope.addProperty("type", "YanyugeServer");
+        envelope.add("manifest", data);
+        envelope.add("name", signed.get("name"));
+        envelope.add("version", signed.get("version"));
+        Files.writeString(root.resolve("modpack.cfg"), envelope.toString());
+        marker.addProperty("format", 1);
+        marker.addProperty("directory", url);
+        marker.add("id", signed.get("id"));
+        marker.addProperty("publicKeySha256", hex.formatHex(sha.digest(cn.qwaecd.publisher.core.PackKeys.trusted(publicKey).getEncoded())));
+        marker.addProperty("manifestSha256", hex.formatHex(sha.digest(raw)));
+        Files.writeString(state.resolve("authoring.json"), marker.toString());
+        return state;
+    }
+
+    /// 测试工作副本首次使用已安装的签名作为共同版本，保护运行中的游戏、个人目录和原项目。
+    @Test
+    void authoringInstance() throws Exception {
+        String project = teamUpdate().toString();
+        Path root = dir.resolve("game/versions/测试组包");
+        Files.createDirectories(root);
+        try (var files = Files.walk(dir.resolve("client"))) {
+            for (var file : files.skip(1).toList())
+                Files.copy(file, root.resolve(dir.resolve("client").relativize(file)));
+        }
+        var state = editor(root, dir.resolve("dist/staging"), dir.resolve("sender/public-key.pem"), "https://packs.example.com/main/");
+        String original = Files.readString(root.resolve("modpack.cfg"));
+        Files.writeString(root.resolve("config/mine.toml"), "mine = true");
+        invoke(0, "instance", "--config", project, "--input", root.toString());
+        assertEquals("测试组包", invoke(0, "instance", "--config", project).getAsJsonObject("data").get("name").getAsString());
+        invoke(7, "build", "--no-external", "--config", project);
+        var plan = invoke(0, "sync", "--config", project).getAsJsonObject("data");
+        assertEquals("1.0.0", plan.get("baseVersion").getAsString());
+        assertEquals(0, plan.get("conflicts").getAsInt());
+        String token = plan.get("plan").getAsString();
+        var running = Files.createFile(state.resolve("game-" + ProcessHandle.current().pid() + "-0"));
+        invoke(7, "sync", "--apply", "--plan", token, "--config", project);
+        Files.delete(running);
+        try (var channel = FileChannel.open(state.resolve("instance.lock"), StandardOpenOption.WRITE);
+             var lock = channel.lock()) {
+            invoke(7, "sync", "--apply", "--plan", token, "--config", project);
+        }
+        invoke(0, "sync", "--apply", "--plan", token, "--config", project);
+        assertEquals("example = 2", Files.readString(root.resolve("config/中文/test.toml")));
+        assertEquals("example = 1", Files.readString(dir.resolve("client/config/中文/test.toml")));
+        assertEquals(original, Files.readString(root.resolve("modpack.cfg")));
+        assertFalse(Files.exists(state.resolve("publisher.pending")));
+        invoke(0, "build", "--config", project, "--no-external", "--version", "1.0.2");
+        String candidate = Files.readString(dir.resolve("dist/staging/manifest.json"));
+        assertTrue(candidate.contains("mine.toml") && candidate.contains("team.toml"));
+        assertFalse(candidate.contains(".hmcl") || candidate.contains("modpack.cfg"));
+        Path sync = dir.resolve(".publisher/sync");
+        String backup = invoke(0, "sync", "--config", project).getAsJsonObject("data").get("backup").getAsString();
+        try (var list = Files.list(sync)) {
+            Path last = list.filter(file -> file.toString().endsWith(".last.json")).findFirst().orElseThrow();
+            Files.move(last, sync.resolve("pending.json"));
+        }
+        Files.writeString(state.resolve("publisher.pending"), backup);
+        invoke(7, "instance", "--unbind", "--config", project);
+        invoke(0, "sync", "--restore", backup, "--config", project);
+        assertFalse(Files.exists(state.resolve("publisher.pending")));
+        assertFalse(Files.exists(root.resolve("config/team.toml")));
+        Files.delete(state.resolve("authoring.json"));
+        invoke(7, "sync", "--config", project);
+        invoke(0, "instance", "--unbind", "--config", project);
+        invoke(7, "instance", "--input", root.toString(), "--config", project);
+        invoke(0, "sync", "--config", project);
+    }
+
+    /// 重新开启组包模式后，以启动器已经升级过的安装为起点，不能复用旧打包回执或降级配置。
+    @Test
+    void authoringRejoin() throws Exception {
+        Path project = shareProject();
+        Path root = dir.resolve("game/versions/editor");
+        Path site = dir.resolve("staging/main");
+        Path key = dir.resolve("sender/public-key.pem");
+        String url = "https://packs.example.com/main/";
+        var state = editor(root, site, key, url);
+        try (var files = Files.walk(dir.resolve("client"))) {
+            for (var file : files.skip(1).toList())
+                Files.copy(file, root.resolve(dir.resolve("client").relativize(file)));
+        }
+        var first = invoke(0, "sync", "--config", project.toString(), "--input", root.toString()).getAsJsonObject("data");
+        invoke(0, "sync", "--config", project.toString(), "--input", root.toString(), "--apply", "--plan", first.get("plan").getAsString());
+        Files.delete(state.resolve("authoring.json"));
+        Path other = dir.resolve("colleague/publisher.toml");
+        Files.writeString(other, Files.readString(other).replace("21.1.233", "21.1.234"));
+        invoke(0, "build", "--config", other.toString(), "--version", "1.0.1", "--no-external");
+        invoke(0, "publish", "--config", other.toString());
+        editor(root, dir.resolve("dist/staging"), key, url);
+        assertEquals("SYNC_INSTANCE_LOADER", invoke(7, "sync", "--config", project.toString(), "--input", root.toString())
+                .getAsJsonArray("errors").get(0).getAsJsonObject().get("code").getAsString());
+        editor(root, site, key, url);
+        invoke(0, "instance", "--config", project.toString(), "--input", root.toString());
+        var next = invoke(0, "sync", "--config", project.toString()).getAsJsonObject("data");
+        assertEquals("UNTRACKED", next.get("state").getAsString());
+        assertEquals("2", next.get("baseRevision").getAsString());
+        assertEquals(0, next.getAsJsonArray("entries").size());
+        invoke(0, "sync", "--config", project.toString(), "--apply", "--plan", next.get("plan").getAsString());
+        assertEquals("CURRENT", invoke(0, "sync", "--config", project.toString()).getAsJsonObject("data").get("state").getAsString());
+    }
+
+    /// 不能绑定普通玩家、伪造标记、错订阅或错公钥，也不能沿用目标切换前的本机绑定。
+    @Test
+    void authoringIdentity() throws Exception {
+        Path project = shareProject();
+        Path root = dir.resolve("game/versions/editor");
+        Path key = dir.resolve("sender/public-key.pem");
+        String url = "https://packs.example.com/main/";
+        var state = editor(root, dir.resolve("staging/main"), key, url);
+        String valid = Files.readString(project);
+        String raw = Files.readString(state.resolve("authoring.json"));
+        for (String wrong : List.of("https://packs.example.com/other/", "https://content.yanyuge.qwaecd.cn/packs/main/")) {
+            Files.writeString(project, valid.replace(url, wrong));
+            invoke(7, "instance", "--config", project.toString(), "--input", root.toString());
+        }
+        Files.writeString(project, valid);
+        Files.writeString(state.resolve("authoring.json"), raw.replace("publicKeySha256", "badField"));
+        invoke(7, "instance", "--config", project.toString(), "--input", root.toString());
+        Files.writeString(state.resolve("authoring.json"), raw);
+        invoke(0, "instance", "--config", project.toString(), "--input", root.toString());
+        Files.writeString(project, valid.replace(url, "https://packs.example.com/other/"));
+        assertFalse(invoke(0, "instance", "--config", project.toString()).getAsJsonObject("data").get("bound").getAsBoolean());
+        Files.writeString(project, valid);
+        Files.writeString(root.resolve("modpack.cfg"), "{}");
+        invoke(7, "scan", "--offline", "--config", project.toString());
+        invoke(7, "sync", "--config", project.toString());
+        invoke(0, "instance", "--unbind", "--config", project.toString());
+    }
+
+    /// 检查更新只读目标和输入。已在本地修改的同名文件需要选择，单边新增各自保留。
+    @Test
+    void syncPreview() throws Exception {
+        Path file = teamUpdate();
+        Path both = dir.resolve("client/config/中文/test.toml");
+        Files.writeString(both, "example = 3");
+        Files.writeString(dir.resolve("client/config/mine.toml"), "mine = true");
+        var plan = invoke(0, "sync", "--config", file.toString()).getAsJsonObject("data");
+        assertEquals("UPDATE", plan.get("state").getAsString());
+        assertEquals("1.0.0", plan.get("baseVersion").getAsString());
+        assertEquals("1.0.1", plan.get("remoteVersion").getAsString());
+        assertEquals(1, plan.get("conflicts").getAsInt());
+        assertEquals(64, plan.get("plan").getAsString().length());
+        var entries = plan.getAsJsonArray("entries");
+        assertEquals(3, entries.size());
+        assertEquals("LOCAL", entries.get(0).getAsJsonObject().get("action").getAsString());
+        assertEquals("ADD", entries.get(1).getAsJsonObject().get("action").getAsString());
+        assertEquals("CONFLICT", entries.get(2).getAsJsonObject().get("action").getAsString());
+        assertEquals("example = 3", Files.readString(both));
+        assertTrue(Files.notExists(dir.resolve("client/config/team.toml")));
+        var out = new StringWriter();
+        var cli = new Publisher(new PrintWriter(out, true), new PrintWriter(new StringWriter(), true));
+        assertEquals(0, cli.run(new String[] { "sync", "--config", file.toString() }));
+        String text = out.toString();
+        assertTrue(text.contains("1.0.0") && text.contains("1.0.1") && text.contains("[3] 需要选择"));
+        assertTrue(text.contains("config/中文/test.toml") && text.contains("--resolve") && text.contains("--apply --plan "));
+        assertFalse(text.contains("example = 3") || text.contains(dir.toString()));
+        assertEquals(2, invoke(0, "build", "--config", file.toString(), "--no-external")
+                .getAsJsonObject("data").get("revision").getAsInt());
+    }
+
+    /// 同步后团队的两个修改与自己的新增文件共同进入下一个版本。同步本身不写站点。
+    @Test
+    void syncAndContinue() throws Exception {
+        String project = teamUpdate().toString();
+        Path mine = dir.resolve("client/config/mine.toml");
+        Files.writeString(mine, "mine = true");
+        Path site = dir.resolve("staging/main/manifest.json");
+        String original = Files.readString(site);
+        var plan = invoke(0, "sync", "--config", project).getAsJsonObject("data");
+        var applied = invoke(0, "sync", "--apply", "--plan", plan.get("plan").getAsString(),
+                "--config", project).getAsJsonObject("data");
+        assertEquals("SYNCED", applied.get("state").getAsString());
+        assertEquals(original, Files.readString(site));
+        assertEquals("example = 2", Files.readString(dir.resolve("client/config/中文/test.toml")));
+        assertEquals("team = true", Files.readString(mine.resolveSibling("team.toml")));
+        assertEquals("mine = true", Files.readString(mine));
+        assertEquals("CURRENT", invoke(0, "sync", "--config", project).getAsJsonObject("data").get("state").getAsString());
+        assertEquals(3, invoke(0, "build", "--config", project, "--no-external", "--version", "1.0.2")
+                .getAsJsonObject("data").get("revision").getAsInt());
+        var diff = invoke(0, "diff", "--config", project).getAsJsonObject("data");
+        assertEquals(2, diff.get("previousRevision").getAsInt());
+        assertEquals(1, diff.getAsJsonArray("added").size());
+        assertEquals(0, diff.getAsJsonArray("changed").size());
+        invoke(0, "publish", "--dry-run", "--config", project);
+        invoke(0, "publish", "--config", project);
+        assertTrue(Files.readString(site).contains("config/team.toml"));
+        assertTrue(Files.readString(site).contains("config/mine.toml"));
+    }
+
+    /// 拒绝缺失选择、错误编号、已过时的检查结果。保留本地和采用团队版本均可撤销。
+    @Test
+    void syncChoicesAndUndo() throws Exception {
+        String project = teamUpdate().toString();
+        Path shared = dir.resolve("client/config/中文/test.toml");
+        Path added = dir.resolve("client/config/team.toml");
+        Files.writeString(shared, "mine");
+        String token = invoke(0, "sync", "--config", project).getAsJsonObject("data").get("plan").getAsString();
+        invoke(7, "sync", "--apply", "--plan", token, "--config", project);
+        invoke(7, "sync", "--apply", "--plan", token, "--resolve", "1=local,2=remote", "--config", project);
+        assertTrue(Files.notExists(added));
+        Files.writeString(shared, "mine again");
+        invoke(7, "sync", "--apply", "--plan", token, "--resolve", "2=remote", "--config", project);
+        assertEquals("mine again", Files.readString(shared));
+        for (String choice : List.of("local", "remote")) {
+            var plan = invoke(0, "sync", "--config", project).getAsJsonObject("data");
+            var made = invoke(0, "sync", "--apply", "--plan", plan.get("plan").getAsString(),
+                    "--resolve", "2=" + choice, "--config", project).getAsJsonObject("data");
+            assertEquals(choice.equals("local") ? "mine again" : "example = 2", Files.readString(shared));
+            assertEquals("team = true", Files.readString(added));
+            String backup = made.get("backup").getAsString();
+            Files.writeString(added, "next edit");
+            invoke(7, "sync", "--restore", backup, "--config", project);
+            assertEquals("next edit", Files.readString(added));
+            Files.writeString(added, "team = true");
+            assertEquals("RESTORED", invoke(0, "sync", "--restore", backup, "--config", project)
+                    .getAsJsonObject("data").get("state").getAsString());
+            assertEquals("mine again", Files.readString(shared));
+            assertTrue(Files.notExists(added));
+        }
+    }
+
+    /// 采用签名版本时同时接收有效发布设置。保留原始 TOML，之后显式编辑仍优先。
+    @Test
+    void syncEffectiveSettings() throws Exception {
+        Path file = shareProject();
+        String original = Files.readString(file);
+        Path other = dir.resolve("colleague/publisher.toml");
+        Files.writeString(other, Files.readString(other).replace("21.1.233", "21.1.234")
+                .replace("optional = [\"example_optional\"]", "optional = []")
+                .replace("config/example.toml", "config/中文/test.toml"));
+        invoke(0, "build", "--no-external", "--version", "1.0.1", "--config", other.toString());
+        invoke(0, "publish", "--config", other.toString());
+        var remote = JsonParser.parseString(Files.readString(dir.resolve("staging/main/manifest.json"))).getAsJsonObject();
+        assertEquals("21.1.234", remote.getAsJsonObject("game").getAsJsonObject("loader").get("version").getAsString());
+        assertEquals("managed", remote.getAsJsonArray("files").get(0).getAsJsonObject().get("policy").getAsString());
+        assertTrue(remote.getAsJsonArray("files").get(1).getAsJsonObject().get("required").getAsBoolean());
+        String project = file.toString();
+        var plan = invoke(0, "sync", "--config", project).getAsJsonObject("data");
+        invoke(0, "sync", "--apply", "--plan", plan.get("plan").getAsString(), "--config", project);
+        assertEquals(original, Files.readString(file));
+        var built = invoke(0, "build", "--config", project, "--no-external").getAsJsonObject("data");
+        assertTrue(built.get("unchanged").getAsBoolean());
+        assertEquals(2, built.get("revision").getAsInt());
+        Files.writeString(file, original.replace("21.1.233", "21.1.235"));
+        invoke(0, "build", "--config", project, "--no-external", "--version", "1.0.2");
+        var diff = invoke(0, "diff", "--config", project).getAsJsonObject("data");
+        assertEquals("21.1.235", diff.get("loaderVersion").getAsString());
+        assertEquals("1.0.2", diff.get("version").getAsString());
+        assertEquals(0, diff.getAsJsonArray("changed").size());
+    }
+
+    /// 仅有发布配置和可信公钥也能从空目录接手。检查只读，应用后恢复缺失的默认输入目录。
+    @Test
+    void syncFreshInput() throws Exception {
+        Path file = shareProject();
+        Path client = dir.resolve("fresh/client");
+        Path receiver = dir.resolve("receiver.toml");
+        Files.writeString(receiver, Files.readString(file).replace("./client", "./fresh/client")
+                .replace("private_key_file = 'sender/private-key.pem'", ""));
+        String project = receiver.toString();
+        var plan = invoke(0, "sync", "--config", project).getAsJsonObject("data");
+        assertEquals("UNTRACKED", plan.get("state").getAsString());
+        assertEquals(0, plan.get("conflicts").getAsInt());
+        assertTrue(Files.notExists(client));
+        invoke(0, "sync", "--apply", "--plan", plan.get("plan").getAsString(), "--config", project);
+        assertEquals(-1, Files.mismatch(dir.resolve("client/mods/test.jar"), client.resolve("mods/test.jar")));
+        assertTrue(Files.isDirectory(client.resolve("kubejs")));
+        assertEquals("CURRENT", invoke(0, "sync", "--config", project).getAsJsonObject("data").get("state").getAsString());
+        assertEquals("example = 1", Files.readString(client.resolve("config/中文/test.toml")));
+    }
+
+    /// 接手人的模组目录配置不同，不能将团队模组降格为普通文件。已有相同字节时也必须核对身份。
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void syncWrongModScope(boolean present) throws Exception {
+        Path file = shareProject();
+        Path receiver = dir.resolve("receiver.toml");
+        Files.writeString(receiver, Files.readString(file).replace("./client", "./fresh/client")
+                .replace("directories = [\"mods\"]", "directories = [\"other\"]"));
+        Path input = dir.resolve("fresh/client");
+        Path mod = input.resolve("mods/test.jar");
+        if (present) {
+            Files.createDirectories(input.resolve("mods"));
+            Files.copy(dir.resolve("client/mods/test.jar"), mod);
+        }
+        String project = receiver.toString();
+        var plan = invoke(0, "sync", "--config", project).getAsJsonObject("data");
+        String token = plan.get("plan").getAsString();
+        var result = present
+                ? invoke(7, "sync", "--apply", "--plan", token, "--resolve", "2=remote", "--config", project)
+                : invoke(7, "sync", "--apply", "--plan", token, "--config", project);
+        var error = result.getAsJsonArray("errors").get(0).getAsJsonObject();
+        assertEquals("SYNC_MOD_METADATA", error.get("code").getAsString());
+        assertTrue(error.get("message").getAsString().contains("mods/test.jar"));
+        assertEquals(present, Files.exists(mod));
+        assertTrue(Files.notExists(input.resolve("config/中文/test.toml")));
+        assertTrue(Files.notExists(dir.resolve(".publisher/sync/pending.json")));
+    }
+
+    /// 远端签名和实际对象分别复核。内容失败发生在任何本地替换或历史推进之前。
+    @Test
+    void syncInvalidRemote() throws Exception {
+        String project = teamUpdate().toString();
+        Path site = dir.resolve("staging/main");
+        Path signature = site.resolve("manifest.json.sig");
+        byte @Unmodifiable [] signed = Files.readAllBytes(signature);
+        Files.write(signature, new byte[64]);
+        invoke(6, "sync", "--config", project);
+        Files.write(signature, signed);
+        var plan = invoke(0, "sync", "--config", project).getAsJsonObject("data");
+        var remote = JsonParser.parseString(Files.readString(site.resolve("manifest.json"))).getAsJsonObject();
+        var item = remote.getAsJsonArray("files").get(1).getAsJsonObject();
+        Path object = site.resolve(item.getAsJsonArray("sources").get(0).getAsJsonObject().get("url").getAsString());
+        Files.write(object, new byte[item.get("size").getAsInt()]);
+        invoke(6, "sync", "--apply", "--plan", plan.get("plan").getAsString(), "--config", project);
+        Files.delete(object);
+        var error = invoke(8, "sync", "--apply", "--plan", plan.get("plan").getAsString(), "--config", project)
+                .getAsJsonArray("errors").get(0).getAsJsonObject();
+        assertEquals("REMOTE_UNAVAILABLE", error.get("code").getAsString());
+        assertEquals(item.get("path"), error.get("path"));
+        assertEquals("example = 1", Files.readString(dir.resolve("client/config/中文/test.toml")));
+        assertTrue(Files.notExists(dir.resolve("client/config/team.toml")));
+        assertTrue(Files.notExists(dir.resolve(".publisher/sync/pending.json")));
+        assertEquals("UPDATE", invoke(0, "sync", "--config", project).getAsJsonObject("data").get("state").getAsString());
+    }
+
+    /// 模拟已经替换文件但完成标记尚未切换即退出。必须能断开站点恢复，期间拒绝打包与发布。
+    @Test
+    void syncInterrupted() throws Exception {
+        String project = teamUpdate().toString();
+        var plan = invoke(0, "sync", "--config", project).getAsJsonObject("data");
+        var done = invoke(0, "sync", "--apply", "--plan", plan.get("plan").getAsString(), "--config", project)
+                .getAsJsonObject("data");
+        Path sync = dir.resolve(".publisher/sync");
+        try (var list = Files.list(sync)) {
+            Path last = list.filter(file -> file.toString().endsWith(".last.json")).findFirst().orElseThrow();
+            Files.move(last, sync.resolve("pending.json"));
+        }
+        Files.move(dir.resolve("staging"), dir.resolve("offline"));
+        var status = invoke(0, "sync", "--config", project).getAsJsonObject("data");
+        assertEquals("RECOVERY", status.get("state").getAsString());
+        assertEquals(done.get("backup"), status.get("backup"));
+        invoke(7, "build", "--config", project, "--no-external");
+        invoke(7, "publish", "--config", project);
+        invoke(0, "sync", "--restore", status.get("backup").getAsString(), "--config", project);
+        assertEquals("example = 1", Files.readString(dir.resolve("client/config/中文/test.toml")));
+        assertTrue(Files.notExists(dir.resolve("client/config/team.toml")));
+        assertTrue(Files.notExists(sync.resolve("pending.json")));
+        assertTrue(Files.notExists(dir.resolve("staging")));
+    }
+
+    /// 同一个模组的两个更新往往使用不同文件名。必须选择其中一个，不能混装两个版本。
+    @Test
+    void syncRenamedMod() throws Exception {
+        Path file = shareProject();
+        Path other = dir.resolve("colleague/publisher.toml");
+        Path old = dir.resolve("client/mods/test.jar");
+        Path local = old.resolveSibling("mine-v3.jar");
+        Path remote = old.resolveSibling("team-v2.jar");
+        Files.move(other.resolveSibling("client/mods/test.jar"), other.resolveSibling("client/mods/team-v2.jar"));
+        invoke(0, "build", "--config", other.toString(), "--no-external", "--version", "1.0.1");
+        invoke(0, "publish", "--config", other.toString());
+        String project = file.toString();
+        var automatic = invoke(0, "sync", "--config", project).getAsJsonObject("data");
+        assertEquals(0, automatic.get("conflicts").getAsInt());
+        assertEquals(1, automatic.getAsJsonArray("entries").size());
+        Files.move(old, local);
+        for (String choice : List.of("local", "remote")) {
+            var plan = invoke(0, "sync", "--config", project).getAsJsonObject("data");
+            assertEquals(1, plan.get("conflicts").getAsInt());
+            var row = plan.getAsJsonArray("entries").get(0).getAsJsonObject();
+            assertEquals("mods/mine-v3.jar", row.getAsJsonObject("local").get("path").getAsString());
+            assertEquals("mods/team-v2.jar", row.getAsJsonObject("remote").get("path").getAsString());
+            var done = invoke(0, "sync", "--apply", "--plan", plan.get("plan").getAsString(),
+                    "--resolve", "1=" + choice, "--config", project).getAsJsonObject("data");
+            assertEquals(choice.equals("local"), Files.exists(local));
+            assertEquals(choice.equals("remote"), Files.exists(remote));
+            assertTrue(Files.notExists(old));
+            invoke(0, "sync", "--restore", done.get("backup").getAsString(), "--config", project);
+            assertTrue(Files.exists(local));
+            assertTrue(Files.notExists(remote));
+        }
+    }
+
+    /// 双方改动加载器版本时明确选择，未冲突的本地整合包名继续保留。不会重写配置。
+    @Test
+    void syncLocalSettings() throws Exception {
+        Path file = shareProject();
+        Path other = dir.resolve("colleague/publisher.toml");
+        Files.writeString(other, Files.readString(other).replace("21.1.233", "21.1.234"));
+        invoke(0, "build", "--config", other.toString(), "--no-external", "--version", "1.0.1");
+        invoke(0, "publish", "--config", other.toString());
+        String original = Files.readString(file).replace("21.1.233", "21.1.235").replace("示例整合包", "本地新名称");
+        Files.writeString(file, original);
+        String project = file.toString();
+        for (String choice : List.of("local", "remote")) {
+            var plan = invoke(0, "sync", "--config", project).getAsJsonObject("data");
+            assertEquals(1, plan.get("conflicts").getAsInt());
+            var setting = plan.getAsJsonArray("entries").asList().stream().map(value -> value.getAsJsonObject())
+                    .filter(item -> item.get("field").getAsString().equals("loader")).findFirst().orElseThrow();
+            assertEquals("21.1.235", setting.get("localValue").getAsString());
+            assertEquals("21.1.234", setting.get("remoteValue").getAsString());
+            var done = invoke(0, "sync", "--apply", "--plan", plan.get("plan").getAsString(),
+                    "--resolve", setting.get("index").getAsString() + "=" + choice, "--config", project).getAsJsonObject("data");
+            assertEquals(original, Files.readString(file));
+            invoke(0, "build", "--config", project, "--no-external");
+            var made = JsonParser.parseString(Files.readString(dir.resolve("dist/staging/manifest.json"))).getAsJsonObject();
+            assertEquals("本地新名称", made.get("name").getAsString());
+            assertEquals(choice.equals("local") ? "21.1.235" : "21.1.234",
+                    made.getAsJsonObject("game").getAsJsonObject("loader").get("version").getAsString());
+            assertEquals("1.0.1", made.get("version").getAsString());
+            invoke(0, "sync", "--restore", done.get("backup").getAsString(), "--config", project);
+        }
+    }
+
+    /// 只允许按计划内的编号比较已签名的小配置，不暴露原文或任意键，预览过期后须重新检查。
+    @Test
+    void syncComparison() throws Exception {
+        Path file = shareProject();
+        Path other = dir.resolve("colleague/publisher.toml");
+        Path local = dir.resolve("client/config/balance.json");
+        String project = file.toString();
+        Files.writeString(other.resolveSibling("client/config/balance.json"), "{\"limit\":20,\"custom\":50}");
+        invoke(0, "build", "--config", other.toString(), "--no-external", "--version", "1.0.1");
+        invoke(0, "publish", "--config", other.toString());
+        Files.writeString(local, "{\"limit\":8,\"custom\":40}");
+        var plan = invoke(0, "sync", "--config", project).getAsJsonObject("data");
+        String token = plan.get("plan").getAsString();
+        invoke(2, "sync", "--detail", "1", "--config", project);
+        invoke(2, "sync", "--apply", "--detail", "1", "--plan", token, "--config", project);
+        invoke(7, "sync", "--plan", token, "--detail", "88", "--config", project);
+        var detail = invoke(0, "sync", "--plan", token, "--detail", "1", "--config", project).getAsJsonObject("data");
+        assertEquals(1, detail.getAsJsonArray("differences").size());
+        var limit = detail.getAsJsonArray("differences").get(0).getAsJsonObject();
+        assertEquals("8", limit.get("local").getAsString());
+        assertEquals("20", limit.get("remote").getAsString());
+        assertFalse(detail.toString().contains("custom"));
+        Files.writeString(local, "{\"limit\":11}");
+        invoke(7, "sync", "--plan", token, "--detail", "1", "--config", project);
+    }
+
+    /// 参数不能省略确认、混用恢复与应用或重复选择。离线帮助随同一个 JAR 分发。
+    @Test
+    void syncArguments() throws Exception {
+        String project = template().toString();
+        String digest = "a".repeat(64);
+        invoke(0, "keygen", "--output", dir.resolve("keys").toString());
+        invoke(2, "sync", "--apply", "--config", project);
+        invoke(2, "sync", "--plan", digest, "--config", project);
+        invoke(2, "sync", "--apply", "--plan", digest, "--restore", java.util.UUID.randomUUID().toString(), "--config", project);
+        for (String value : List.of("1=remote,1=local", "1=skip", "0=local", "1=remote,", "2", "all=local"))
+            invoke(2, "sync", "--apply", "--plan", digest, "--resolve", value, "--config", project);
+        assertEquals("EMPTY", invoke(0, "sync", "--config", project).getAsJsonObject("data").get("state").getAsString());
+        assertTrue(invoke(0, "docs", "commands/sync").toString().contains("--resolve"));
+    }
+
+    /// 目标位置被本地目录占用或已明确排除时，不能写入、更不能遗留一个无法恢复的事务。
+    @Test
+    void syncOccupiedDestination() throws Exception {
+        Path file = teamUpdate();
+        String project = file.toString();
+        Path directory = Files.createDirectory(dir.resolve("client/config/team.toml"));
+        Path nested = Files.writeString(directory.resolve("own.toml"), "mine");
+        for (boolean exclude : List.of(false, true)) {
+            if (exclude)
+                Files.writeString(file, Files.readString(file).replace("**/*.bak", "config/team.toml"));
+            var plan = invoke(0, "sync", "--config", project).getAsJsonObject("data");
+            var response = invoke(7, "sync", "--apply", "--plan", plan.get("plan").getAsString(), "--config", project);
+            var error = response.getAsJsonArray("errors").get(0).getAsJsonObject();
+            assertEquals("SYNC_PATH", error.get("code").getAsString());
+            assertTrue(error.get("message").getAsString().contains("config/team.toml"));
+            assertTrue(Files.notExists(dir.resolve(".publisher/sync/pending.json")));
+            assertEquals("mine", Files.readString(nested));
+            assertEquals("example = 1", Files.readString(dir.resolve("client/config/中文/test.toml")));
+        }
+    }
+
+    /// 预览后另一位成员又提交了更新，必须重新预览，不可能使用旧计划开始写文件。
+    @Test
+    void syncRemoteChanged() throws Exception {
+        String project = teamUpdate().toString();
+        var plan = invoke(0, "sync", "--config", project).getAsJsonObject("data");
+        Path other = dir.resolve("colleague/publisher.toml");
+        Files.writeString(other.resolveSibling("client/config/team.toml"), "team = 3");
+        invoke(0, "build", "--no-external", "--version", "1.0.2", "--config", other.toString());
+        invoke(0, "publish", "--config", other.toString());
+        var response = invoke(7, "sync", "--apply", "--plan", plan.get("plan").getAsString(), "--config", project);
+        assertEquals("SYNC_CHANGED", response.getAsJsonArray("errors").get(0).getAsJsonObject().get("code").getAsString());
+        assertTrue(Files.notExists(dir.resolve("client/config/team.toml")));
+        assertEquals("1.0.2", invoke(0, "sync", "--config", project).getAsJsonObject("data").get("remoteVersion").getAsString());
+    }
+
+    /// 再次接手同一路径时，即使原始配置不同，选择保留本地也应保留上一次实际采用的策略。
+    @Test
+    void syncKeepsAdoptedPolicy() throws Exception {
+        String project = shareProject().toString();
+        Path other = dir.resolve("colleague/publisher.toml");
+        Files.writeString(other, Files.readString(other).replace("config/example.toml", "config/中文/test.toml"));
+        invoke(0, "build", "--config", other.toString(), "--version", "1.0.1", "--no-external");
+        invoke(0, "publish", "--config", other.toString());
+        var first = invoke(0, "sync", "--config", project).getAsJsonObject("data");
+        invoke(0, "sync", "--apply", "--plan", first.get("plan").getAsString(), "--config", project);
+        Files.writeString(other, Files.readString(other).replace("policy = \"managed\"", "policy = \"once\""));
+        Files.writeString(other.resolveSibling("client/config/中文/test.toml"), "example = 2");
+        invoke(0, "build", "--config", other.toString(), "--version", "1.0.2", "--no-external");
+        invoke(0, "publish", "--config", other.toString());
+        Files.writeString(dir.resolve("client/config/中文/test.toml"), "example = 3");
+        var second = invoke(0, "sync", "--config", project).getAsJsonObject("data");
+        invoke(0, "sync", "--apply", "--plan", second.get("plan").getAsString(), "--resolve", "1=local", "--config", project);
+        invoke(0, "build", "--no-external", "--version", "1.0.3", "--config", project);
+        var files = JsonParser.parseString(Files.readString(dir.resolve("dist/staging/manifest.json"))).getAsJsonObject()
+                .getAsJsonArray("files");
+        assertEquals("managed", files.get(0).getAsJsonObject().get("policy").getAsString());
+    }
+
+    /// 显式包含的单文件被团队移除后，后续构建仍可继续，重新加入时仍在原允许范围内。
+    @Test
+    void syncExplicitFileRemoval() throws Exception {
+        Path file = template();
+        client(dir);
+        invoke(0, "keygen", "--output", dir.resolve("keys").toString());
+        String initial = Files.readString(file).replace("private_key_env = \"PACK_PRIVATE_KEY_PATH\"",
+                "private_key_file = 'keys/private-key.pem'").replace("\"kubejs\"]", "\"kubejs\", \"options.txt\"]");
+        Files.writeString(file, initial);
+        Path options = Files.writeString(dir.resolve("client/options.txt"), "music:off");
+        String project = file.toString();
+        invoke(0, "build", "--config", project, "--no-external");
+        invoke(0, "publish", "--config", project);
+        Path second = dir.resolve("other/publisher.toml");
+        Files.createDirectories(second.getParent());
+        String config = initial.replace("./keys/", "../keys/").replace("'keys/", "'../keys/").replace("./staging", "../staging");
+        Files.writeString(second, config);
+        String team = second.toString();
+        var first = invoke(0, "sync", "--config", team).getAsJsonObject("data");
+        invoke(0, "sync", "--config", team, "--apply", "--plan", first.get("plan").getAsString());
+        for (boolean restore : List.of(false, true)) {
+            Files.writeString(second, restore ? config : config.replace(", \"options.txt\"", ""));
+            invoke(0, "build", "--config", team, "--version", restore ? "1.0.2" : "1.0.1", "--no-external");
+            invoke(0, "publish", "--config", team);
+            var plan = invoke(0, "sync", "--config", project).getAsJsonObject("data");
+            invoke(0, "sync", "--config", project, "--apply", "--plan", plan.get("plan").getAsString());
+            assertEquals(restore, Files.exists(options));
+            assertTrue(invoke(0, "build", "--config", project, "--no-external")
+                    .getAsJsonObject("data").get("unchanged").getAsBoolean());
+            assertEquals(initial, Files.readString(file));
+        }
+    }
+
     /// 只有显式任务才会选择此测试。真实桶使用唯一前缀，所有输入均合成。
     @Test
     @org.junit.jupiter.api.Tag("cos")
@@ -776,56 +1407,181 @@ class PublisherTest {
         assertFalse(Files.exists(dir.resolve(".publisher")));
     }
 
-    /// 验证发行 JAR 的口令长度边界，使用导入的私钥签名并由原公钥验签。
+    /// 发行 JAR 在两个独立目录中交接，保留可编辑输入、更新说明和发布序号，生产数据不参与测试。
     @Test
-    void keyTransfer() throws Exception {
-        Path source = dir.resolve("sender");
-        String fingerprint = invoke(0, "keygen", "--output", source.toString()).getAsJsonObject("data").get("fingerprint").getAsString();
-        // 前缀避免短随机口令偶然命中输出中的十六进制公钥指纹。
-        String password = "#" + java.util.UUID.randomUUID().toString().substring(0, 3);
-        String tooShort = password.substring(0, 3);
-        var rejected = transfer(2, tooShort, "export", "--input", "sender", "--output", "bundle.zip", "--password-env", "TEST_ARCHIVE_PASSWORD");
-        assertEquals("KEY_PASSWORD_INVALID", rejected.getAsJsonArray("errors").get(0).getAsJsonObject().get("code").getAsString());
-        assertFalse(Files.exists(dir.resolve("bundle.zip")));
-        var sent = transfer(0, password, "export", "--input", "sender", "--output", "bundle.zip", "--password-env", "TEST_ARCHIVE_PASSWORD");
-        assertEquals(fingerprint, sent.getAsJsonObject("data").get("fingerprint").getAsString());
-        transfer(2, tooShort, "import", "--input", "bundle.zip", "--output", "keys");
-        var wrong = transfer(6, password, "import", "--input", "bundle.zip", "--output", "keys", "--fingerprint", "0".repeat(64));
-        assertEquals("KEY_FINGERPRINT_MISMATCH", wrong.getAsJsonArray("errors").get(0).getAsJsonObject().get("code").getAsString());
-        transfer(6, java.util.UUID.randomUUID().toString(), "import", "--input", "bundle.zip", "--output", "keys");
-        assertFalse(Files.exists(dir.resolve("keys")));
-        var received = transfer(0, password, "import", "--input", "bundle.zip", "--output", "keys", "--fingerprint", fingerprint);
-        assertEquals(sent.get("data"), received.get("data"));
-        for (String name : List.of("public-key.pem", "private-key.pem"))
-            assertEquals(-1, Files.mismatch(source.resolve(name), dir.resolve("keys").resolve(name)));
-        assertFalse(Files.exists(dir.resolve(".publisher")));
-        Path config = template();
+    void projectHandoff() throws Exception {
+        Path file = template();
         client(dir);
-        Files.writeString(config, Files.readString(config).replace("private_key_env = \"PACK_PRIVATE_KEY_PATH\"",
-                "private_key_file = \"keys/private-key.pem\""));
-        invoke(0, "build", "--config", config.toString(), "--no-external");
-        invoke(0, "inspect", dir.resolve("dist/staging").toString(), "--public-key", source.resolve("public-key.pem").toString(),
+        Path keys = dir.resolve("sender");
+        String fingerprint = invoke(0, "keygen", "--output", keys.toString()).getAsJsonObject("data").get("fingerprint").getAsString();
+        Files.writeString(file, Files.readString(file).replace("private_key_env = \"PACK_PRIVATE_KEY_PATH\"",
+                "private_key_file = 'sender/private-key.pem'").replace("./keys/", "./sender/")
+                .replace("[game]", "changelog_file = '更新说明.txt'\n[game]"));
+        Files.writeString(dir.resolve("更新说明.txt"), "测试第一版");
+        Files.writeString(dir.resolve("client/config/skip.bak"), "ignored");
+        Files.writeString(Files.createDirectories(dir.resolve("client/config/saves")).resolve("player"), "ignored");
+        invoke(0, "build", "--config", file.toString(), "--no-external");
+        invoke(0, "publish", "--config", file.toString());
+        String password = java.util.UUID.randomUUID().toString();
+        String config = file.getFileName().toString();
+        Path bundle = dir.resolve("team.zip");
+        transfer(dir, 2, password.substring(0, 15), "export", "--config", config, "--output", "team.zip");
+        transfer(dir, 6, password, "export", "--config", config, "--output", "client/config/team.zip");
+        assertFalse(Files.exists(dir.resolve("client/config/team.zip")));
+        assertFalse(Files.exists(bundle));
+        var sent = transfer(dir, 0, password, "export", "--config", config, "--output", "team.zip",
+                "--password-env", "TEST_ARCHIVE_PASSWORD").getAsJsonObject("data");
+        assertEquals(fingerprint, sent.get("fingerprint").getAsString());
+        assertEquals(1, sent.get("revision").getAsLong());
+        assertEquals(2, sent.get("fileCount").getAsInt());
+        assertEquals(64, sent.get("archiveSha256").getAsString().length());
+        transfer(dir, 6, password, "export", "--config", config, "--output", "team.zip");
+
+        Path unpacked = Files.createDirectory(dir.resolve("接手人"));
+        try (var zip = new java.util.zip.ZipFile(bundle.toFile())) {
+            for (String name : List.of("README.md", "pack-publisher.jar", "project.zip")) {
+                try (var input = zip.getInputStream(zip.getEntry(name))) {
+                    Files.copy(input, unpacked.resolve(name));
+                }
+            }
+        }
+        assertTrue(Files.readString(unpacked.resolve("README.md")).contains("handoff import"));
+        Path project = unpacked.resolve("project");
+        transfer(unpacked, 6, java.util.UUID.randomUUID().toString(), "import");
+        var wrong = transfer(unpacked, 6, password, "import", "--fingerprint", "0".repeat(64));
+        assertEquals("HANDOFF_FINGERPRINT_MISMATCH", wrong.getAsJsonArray("errors").get(0).getAsJsonObject().get("code").getAsString());
+        try (var entries = Files.list(unpacked)) {
+            assertEquals(3, entries.count());
+        }
+        var received = transfer(unpacked, 0, password, "import", "--fingerprint", fingerprint).getAsJsonObject("data");
+        sent.remove("archiveSha256");
+        assertEquals(sent, received);
+        transfer(unpacked, 6, password, "import");
+        assertEquals(-1, Files.mismatch(unpacked.resolve("pack-publisher.jar"), project.resolve("pack-publisher.jar")));
+        assertEquals(-1, Files.mismatch(dir.resolve("client/mods/test.jar"), project.resolve("client/mods/test.jar")));
+        assertEquals("测试第一版", Files.readString(project.resolve("changelog.txt")));
+        assertTrue(Files.isDirectory(project.resolve("client/kubejs")));
+        for (String ignored : List.of("client/config/skip.bak", "client/config/saves", "dist", ".publisher/reports",
+                ".publisher/cache", ".publisher/logs", ".publisher/candidates", ".publisher/transactions", "staging"))
+            assertFalse(Files.exists(project.resolve(ignored)), ignored);
+        String migrated = project.resolve("publisher.toml").toString();
+        invoke(0, "config", "validate", "--config", migrated);
+        Files.writeString(project.resolve("client/config/中文/test.toml"), "example = 2");
+        var built = invoke(0, "build", "--config", migrated, "--no-external").getAsJsonObject("data");
+        assertEquals(2, built.get("revision").getAsInt());
+        invoke(0, "inspect", project.resolve("dist/staging").toString(), "--public-key", keys.resolve("public-key.pem").toString(),
                 "--public-url", "https://packs.example.com/main/");
+        invoke(0, "verify", "--config", migrated);
+        invoke(0, "publish", "--dry-run", "--config", migrated);
+        invoke(0, "publish", "--config", migrated);
+        assertTrue(Files.isRegularFile(project.resolve("staging/main/manifest.json")));
+        assertNotEquals(-1, Files.mismatch(dir.resolve("staging/main/manifest.json"), project.resolve("staging/main/manifest.json")));
+    }
+
+    /// 扫描、锁及恢复保护同样适用于交接，失败不创建可传递的归档。
+    @Test
+    void blockedHandoff() throws Exception {
+        Path file = template();
+        client(dir);
+        invoke(0, "keygen", "--output", dir.resolve("sender").toString());
+        Files.writeString(file, Files.readString(file).replace("./keys/", "./sender/")
+                .replace("PACK_PRIVATE_KEY_PATH", "TEST_HANDOFF_KEY"));
+        String password = java.util.UUID.randomUUID().toString();
+        String @Unmodifiable [] export = {"export", "--config", file.getFileName().toString(), "--output", "team.zip"};
+        Path work = Files.createDirectory(dir.resolve(".publisher"));
+        try (var channel = FileChannel.open(work.resolve("work.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+             var lock = channel.lock()) {
+            transfer(dir, 12, password, export);
+        }
+        Path sensitive = Files.writeString(dir.resolve("client/config/secret.der"), "synthetic");
+        transfer(dir, 4, password, export);
+        Files.delete(sensitive);
+        Path pending = Files.createDirectories(work.resolve("transactions/unfinished"));
+        transfer(dir, 11, password, export);
+        assertTrue(Files.isDirectory(pending));
+        assertFalse(Files.exists(dir.resolve("team.zip")));
+    }
+
+    /// 用临时环境模拟带令牌的 COS 项目。所选凭据随包交接，未选目标、环境引用和本机路径不随包传递。
+    @Test
+    void cosHandoff() throws Exception {
+        Path file = template();
+        client(dir);
+        invoke(0, "keygen", "--output", dir.resolve("sender").toString());
+        Files.writeString(file, Files.readString(file).replace("./keys/", "./sender/")
+                .replace("PACK_PRIVATE_KEY_PATH", "TEST_HANDOFF_KEY")
+                .replace("[publish]", "[publish]\nstorage_config = 'shared.toml'") + """
+
+                [targets.production]
+                storage = "remote"
+                prefix = "group/"
+                public_url = "https://packs.example.com/group/"
+                """);
+        Files.writeString(dir.resolve("shared.toml"), """
+                [storage.remote]
+                type = "cos"
+                region = "ap-shanghai"
+                bucket = "example-1234567890"
+                [storage.remote.credentials]
+                secret_id_env = "TEST_COS_ID"
+                secret_key_env = "TEST_COS_KEY"
+                session_token_env = "TEST_COS_TOKEN"
+                [storage.unused]
+                type = "cos"
+                region = "ap-shanghai"
+                bucket = "unused-1234567890"
+                [storage.unused.credentials]
+                secret_id = "unused"
+                secret_key = "PRIVATE_SENTINEL_UNUSED"
+                """);
+        String password = java.util.UUID.randomUUID().toString();
+        String config = file.getFileName().toString();
+        Path shared = dir.resolve("shared.toml");
+        String text = Files.readString(shared);
+        Files.writeString(shared, text.replace("TEST_COS_TOKEN", "UNSET_TOKEN_" + System.nanoTime()));
+        transfer(dir, 9, password, "export", "--config", config, "--target", "production", "--output", "team.zip");
+        assertFalse(Files.exists(dir.resolve("team.zip")));
+        Files.writeString(shared, text);
+        transfer(dir, 0, password, "export", "--config", config, "--target", "production", "--output", "team.zip");
+        transfer(dir, 0, password, "import", "--input", "team.zip", "--output", "next");
+        Path project = dir.resolve("next");
+        Path migrated = project.resolve("publisher.toml");
+        String main = Files.readString(migrated);
+        String storage = Files.readString(project.resolve("secrets/storage.toml"));
+        assertFalse(main.contains("PRIVATE_SENTINEL") || main.contains("staging") || main.contains("TEST_HANDOFF_KEY"));
+        assertFalse(storage.contains("TEST_COS_") || storage.contains("unused") || storage.contains("PRIVATE_SENTINEL_UNUSED"));
+        for (String key : List.of("ID", "KEY", "TOKEN"))
+            assertTrue(storage.contains("PRIVATE_SENTINEL_" + key));
+        invoke(0, "config", "show", "--config", migrated.toString());
+        invoke(0, "build", "--config", migrated.toString(), "--no-external");
+        invoke(0, "verify", "--config", migrated.toString());
     }
 
     /// 独立进程只从临时环境读取随机口令，成功和失败的调试输出都不得包含秘密。
-    private JsonObject transfer(int exit, String password, String @Unmodifiable ... args) throws Exception {
+    private JsonObject transfer(Path cwd, int exit, String password, String @Unmodifiable ... args) throws Exception {
+        Path bundled = cwd.resolve("pack-publisher.jar");
         var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-jar", System.getProperty("publisher.jar"), "key", "--debug", "--json"));
+                "-jar", Files.exists(bundled) ? bundled.toString() : System.getProperty("publisher.jar"), "handoff", "--debug", "--json"));
         command.addAll(List.of(args));
-        var builder = new ProcessBuilder(command).directory(dir.toFile());
-        builder.environment().put(args[0].equals("export") ? "TEST_ARCHIVE_PASSWORD" : "PACK_KEY_ARCHIVE_PASSWORD", password);
+        var builder = new ProcessBuilder(command).directory(cwd.toFile());
+        builder.environment().put(command.contains("--password-env") ? "TEST_ARCHIVE_PASSWORD" : "PACK_HANDOFF_PASSWORD", password);
+        if (args[0].equals("export")) {
+            builder.environment().put("TEST_HANDOFF_KEY", "sender/private-key.pem");
+            for (String key : List.of("ID", "KEY", "TOKEN"))
+                builder.environment().put("TEST_COS_" + key, "PRIVATE_SENTINEL_" + key);
+        }
         Process child = builder.start();
         try {
-            assertTrue(child.waitFor(15, TimeUnit.SECONDS));
+            assertTrue(child.waitFor(30, TimeUnit.SECONDS));
             String out = new String(child.getInputStream().readAllBytes(), UTF_8);
             String err = new String(child.getErrorStream().readAllBytes(), UTF_8);
             assertFalse((out + err).contains(password));
             assertFalse((out + err).contains("PRIVATE KEY"));
+            assertFalse((out + err).contains("PRIVATE_SENTINEL"));
             assertFalse((out + err).contains(Files.readAllLines(dir.resolve("sender/private-key.pem")).get(1)));
             assertEquals(exit, child.exitValue(), err);
             var result = JsonParser.parseString(out).getAsJsonObject();
-            assertEquals("key " + args[0], result.get("command").getAsString());
+            assertEquals("handoff " + args[0], result.get("command").getAsString());
             assertEquals(exit != 0, result.get("data").isJsonNull());
             return result;
         } finally {
@@ -833,15 +1589,19 @@ class PublisherTest {
         }
     }
 
-    /// 非交互时不等待终端输入，也不接收裸口令。
+    /// 旧命令已移除。自动化模式不等待终端输入，也不接收裸口令。
     @Test
-    void keyArguments() {
-        invoke(2, "key");
-        invoke(2, "key", "export", "--input", "keys", "--output", "x.zip", "--password", "PRIVATE_SENTINEL");
-        invoke(2, "key", "export", "--input", "keys", "--output", "x.zip", "--prompt");
-        invoke(2, "key", "import", "--input", "x.zip", "--output", "keys", "--fingerprint", "invalid");
-        invoke(2, "key", "import", "--input", "x.zip", "--output", "keys", "--password-env", "MISSING_" + System.nanoTime());
-        assertTrue(invoke(0, "docs", "commands/key").toString().contains("--fingerprint"));
+    void handoffArguments() {
+        invoke(2, "key", "export", "--input", "keys", "--output", "x.zip");
+        invoke(2, "key", "import", "--input", "x.zip", "--output", "keys");
+        invoke(2, "handoff");
+        invoke(2, "handoff", "export", "--output", "x.zip", "--password", "PRIVATE_SENTINEL");
+        invoke(2, "handoff", "export", "--output", "x.zip", "--prompt");
+        invoke(2, "handoff", "import", "--fingerprint", "invalid");
+        invoke(2, "handoff", "import", "--password-env", "MISSING_" + System.nanoTime());
+        invoke(2, "docs", "commands/key");
+        assertTrue(invoke(0, "docs", "commands/handoff").toString().contains("--fingerprint"));
+        assertTrue(invoke(0, "docs", "commands/instance").toString().contains("--unbind"));
     }
 
     /// 按终端字符集回读实际字节，覆盖无参数帮助、内置文档和独立的错误流。

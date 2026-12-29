@@ -62,11 +62,15 @@ public final class PackModAccess {
     private static PackModAccess load(DefaultGameInstance instance, Collection<LocalModFile> files,
                                       PackSettings settings, @Nullable PackTrust trust) {
         @Nullable PackManifest manifest = null;
+        if (PackAuthoring.interrupted(instance))
+            return READ_ONLY;
         if (PackSubscriptions.recognizes(instance.getModpackConfigurationFile())) {
             try {
                 PackPlanner.checkedRoot(instance);
-                manifest = new PackSubscriptions(instance, trust == null ? PackTrust.installed(settings) : trust)
-                        .load().orElseThrow(IOException::new).manifest();
+                var installed = new PackSubscriptions(instance, trust == null ? PackTrust.installed(settings) : trust)
+                        .load().orElseThrow(IOException::new);
+                if (!PackAuthoring.active(instance, installed))
+                    manifest = installed.manifest();
             } catch (IOException | java.security.GeneralSecurityException e) {
                 return READ_ONLY;
             }

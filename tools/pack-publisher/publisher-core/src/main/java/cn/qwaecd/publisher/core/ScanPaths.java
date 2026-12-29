@@ -90,6 +90,20 @@ public final class ScanPaths {
         return request.protectedPaths().stream().anyMatch(path::startsWith);
     }
 
+    /// 同步只能写入用户明确纳入扫描范围的地址，祖先排除规则与扫描器相同。
+    static boolean writable(ScanRequest request, String path) {
+        if (!valid(path) || reserved(request, request.root().resolve(path))
+                || request.include().stream().noneMatch(dir -> path.equals(dir) || path.startsWith(dir + "/")))
+            return false;
+        for (var exclude : request.exclude()) {
+            var pattern = glob(exclude);
+            for (int end = path.length(); end > 0; end = path.lastIndexOf('/', end - 1))
+                if (pattern.matcher(path.substring(0, end)).matches())
+                    return false;
+        }
+        return true;
+    }
+
     /// 仅星号具备模式语义，双星号目录可匹配零层。
     static Pattern glob(String value) {
         StringBuilder regex = new StringBuilder();

@@ -6,6 +6,8 @@ import org.jetbrains.annotations.Unmodifiable;
 
 import com.google.gson.JsonObject;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.PublicKey;
@@ -35,6 +37,13 @@ public final class SnapshotChecks {
             throw new VersionConflict("IDENTITY_CONFLICT");
         history = new PublicationHistory(work, url, anchors).read();
         history.check(current);
+    }
+
+    /// 只用于发现编辑期间其他进程生成、移除或替换了候选。此摘要不代表验签成功，也不取代构建时的归属校验。
+    public static @Nullable String localDigest(Path directory) throws IOException, GeneralSecurityException {
+        Path manifest = directory.resolve(MetadataPair.MANIFEST);
+        return Files.notExists(manifest, LinkOption.NOFOLLOW_LINKS) ? null
+                : SignedManifest.digest(SnapshotBuilder.read(manifest, ManifestV1.LIMIT));
     }
 
     /// 离线预览不建立信任、不检查文件内容；指定公钥时先验签再解析。
@@ -70,6 +79,11 @@ public final class SnapshotChecks {
     public record Verification(String id, String version, long revision, String manifestSha256,
                                int fileCount, int localObjects, int externalSources,
                                boolean remoteVerified, int remoteSourcesChecked) {
+    }
+
+    /// 从本次已验证的快照生成独立副本，供交互入口投影公开字段，避免再次打开可能被替换的文件。
+    public JsonObject manifest() {
+        return current.json().deepCopy();
     }
 
     /// 可选远端读取仅在本地信任和完整性检查通过后进行。
@@ -111,6 +125,8 @@ public final class SnapshotChecks {
 
     /// 默认以最后公开复验成功的版本为准。存储验证目标可使用最新已存储版本。
     public Diff diff(boolean storageOnly) {
+        if (history.state() == PublicationHistory.State.SYNCED)
+            return compare(history.used(), current, "SYNCED");
         @Nullable SignedManifest previous = storageOnly ? history.used() : history.published();
         return compare(previous, current, previous == null ? "NONE"
                 : previous == history.published() ? "PUBLISHED" : "STORED");
@@ -187,7 +203,7 @@ public final class SnapshotChecks {
     }
 
     /// 文件索引按原路径排序。
-    private static Map<String, JsonObject> index(@Nullable SignedManifest manifest) {
+    static Map<String, JsonObject> index(@Nullable SignedManifest manifest) {
         var result = new TreeMap<String, JsonObject>();
         if (manifest != null)
             for (var item : manifest.json().getAsJsonArray("files")) {

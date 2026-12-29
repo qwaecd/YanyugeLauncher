@@ -55,12 +55,16 @@ class PackScannerTest {
                 List.of("mods/local/**"), Set.of(root.resolve("config/output"))), ignored -> {});
     }
 
-    /// 密钥归档即使改成普通资源的名字也不得进入构建或报告。
-    @Test
-    void blocksRenamedKeyArchive() throws Exception {
-        Path keys = root.resolve("keys");
-        PackKeys.generate(keys);
-        KeyArchive.exportPair(keys, root.resolve("config/renamed.dat"), java.util.UUID.randomUUID().toString().toCharArray());
+    /// 交接包及旧密钥包即使改成普通资源的名字也不得进入构建或报告。
+    @ParameterizedTest
+    @ValueSource(strings = {"Yanyuge-Pack-Handoff/v1", "Yanyuge-Pack-Keys/v1"})
+    void blocksRenamedHandoff(String marker) throws IOException {
+        Path renamed = file("config/renamed.dat", "");
+        try (var zip = new ZipOutputStream(Files.newOutputStream(renamed))) {
+            zip.setComment(marker);
+            zip.putNextEntry(new ZipEntry("data"));
+            zip.write(0);
+        }
         file("config/ordinary.txt", "regular content");
         var result = scan("config");
         assertTrue(result.errors().contains("SENSITIVE <protected>"));

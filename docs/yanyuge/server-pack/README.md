@@ -1,12 +1,14 @@
 # 服务器整合包开发交接
 
+[测试实例协作组包](../../../tools/pack-publisher/QUICKSTART.md#使用测试实例组包)已接入开发构建和发布工具。详见[实例入口](installation.md#开发构建联调)与[同步边界](publisher/sync.md#测试组包实例)。
+
 **P10 加载器换版已实现** · [自动化测试和 NeoForge 往返换版通过](testing.md#p10-加载器换版验收)，换版后的游戏启动和进服待验证。
 
 分支 `feature/server-pack` · 起点 `main@d6791efb2` · P0 文档提交 `f037d087d` · P1 提交 `b08156dd1` · P2、P3 提交 `6b90b9882` · P4 提交 `7abf226d5` · P5 提交 `072566ace` · P6 提交 `c0284b5a8` · P7 提交 `5a317e131` · P8 提交 `629781919`。
 
 P9 提交 `95641340f`，后续取消修复 `61e29c525`。已实现[清单模型与解析](manifest-v1.md)、[可信获取与验签](security.md)、[订阅与首次安装](installation.md)、[下载与首页接入](architecture.md)、[启动检查、差异规划、更新事务与恢复](update.md)和 [Mod 管理权限与界面](mod-management.md)。[测试记录](testing.md)包含自动化结果和人工确认的下载取消、游戏启动。尚未验证进服和生产发行。生产根地址已接入，公钥登记及上线状态见[部署交接](deployment.md)。
 
-玩家点击启动游戏时，空仓库默认安装 `main/`。开发构建可通过[通用设置](installation.md#开发构建联调)验证和选择测试订阅。普通实例继续使用 HMCL 原有流程。已有专属实例按继承后的完整性设置决定是否检查更新。后续更新只使用首次绑定的路径，每个路径只发布一个当前版本。P10 保持 Minecraft 版本和加载器类型不变，同一订阅可指定 NeoForge、Forge 或 Fabric 的新旧版本。
+玩家点击启动游戏时，空仓库默认安装 `main/`。开发构建可通过[通用设置](installation.md#开发构建联调)验证和选择测试订阅。普通实例继续使用 HMCL 原有流程。已有专属实例按继承后的完整性设置决定是否在启动时检查更新。正式版和开发版均可从「更新整合包」[手动检查更新](update.md#手动检查更新)。后续更新只使用首次绑定的路径，每个路径只发布一个当前版本。P10 保持 Minecraft 版本和加载器类型不变，同一订阅可指定 NeoForge、Forge 或 Fabric 的新旧版本。
 
 界面遵循[启动器设计适配规范](../ui-design.md)。默认浅色下，只有 `PackProgress` 创建的任务弹窗和
 `PackSettingsPane` 内的订阅控件加载[整合包局部样式](../../../HMCL/src/main/resources/yanyuge/css/pack.css)。

@@ -1,14 +1,32 @@
 # pack-publisher
 
-独立的 Minecraft 整合包发布工具，首期面向 Yanyuge Server Pack v1。支持配置、扫描、平台匹配、签名构建、版本差异、独立复验、本地与 COS 增量发布。只有显式执行 publish 才会写入目标。
+独立的 Minecraft 整合包发布工具，首期面向 Yanyuge Server Pack v1。支持配置、扫描、平台匹配、签名构建、版本差异、独立复验、本地与 COS 增量发布。只有显式执行 `publish` 或在网页预演并确认发布才会写入目标。
+
+## 使用本机界面
+
+使用开发版启动器的团队可[绑定测试组包实例](QUICKSTART.md#使用测试实例组包)。浏览器和 CLI 共用本机绑定、工作版本和备份。测试玩家只需启动器和公开订阅信息。
+
+成员只需 Java 17 和浏览器。确认收到的工具和项目可信后，在工作目录中运行。随交接包提供的 JAR 名为 `pack-publisher.jar`，自行构建时请使用实际文件名。
+
+```powershell
+java -jar .\pack-publisher.jar web
+```
+
+支持已有项目或新交接包。可在网页选择打包范围、调整模组安装方式、填写版本说明、构建签名包和检查差异。预演后须单独确认发布。失败后保留原项目，读取原签名包并查看状态。操作方法见[团队上手指南](QUICKSTART.md)，完整参数见 `docs commands/web`。配对码仅限本人使用，完成后在页面退出。
+
+## 多名成员轮流发布
+
+所有发布人都应使用 0.3.0 或更高版本，并确认指向同一个存储位置和订阅地址。打开项目时网页会只读核对团队版本。先点「查看变更」，仅对有分歧的内容作选择，再点「备份并同步」。也可以从命令行执行 `sync`，按输出的计划编号处理。同步只更改本机的整合包工作文件，正式发布仍需重新打包并执行 `publish`。
+
+预演和发布都会检查签名包所基于的版本。手工提高序号不能跳过检查。旧项目没有工作基线时先同步一次。工具支持成员轮流接手，发布期间请确保只有一个人操作目标。见[操作示例](QUICKSTART.md#同步团队版本)和[同步规则与恢复](../../docs/yanyuge/server-pack/publisher/sync.md)。
 
 ## 构建和测试
 
-在本目录使用 JDK 17。首次构建需要下载 Gradle 9.9.3、插件及 Maven 依赖。测试使用临时项目，无需 HMCL、游戏实例、网络服务或凭据。
+在本目录使用 JDK 17、Node.js 22.18+（22.x）或 24.12+ 和 npm。首次构建需要下载 Gradle 9.9.3、插件、Maven 和 npm 依赖。独立构建根据 `webui/package-lock.json` 执行 `npm ci`，检查 TypeScript 后用 Vite 生成静态资源。`check` 同时执行 Java 与前端测试。测试使用临时项目和本机回环服务，无需 HMCL、游戏实例、外网或真实凭据。
 
 ```powershell
 .\gradlew.bat clean build
-$jar = (Resolve-Path build/libs/pack-publisher-0.2.0.jar).Path
+$jar = (Resolve-Path build/libs/pack-publisher-0.3.0.jar).Path
 java -jar $jar --version
 java -jar $jar docs agent-guide
 java -jar $jar docs config-schema --json
@@ -54,7 +72,7 @@ secret_key_env = "COS_SECRET_KEY"
 # session_token_env = "COS_SESSION_TOKEN"
 ```
 
-每个连接独立选择一种方式。同一连接内 ID、密钥和可选的临时令牌必须同源，字段缺失或为空时不会从另一组补齐。长期凭据省略令牌字段。`config validate` 只校验配置，`config show` 将凭据值和环境变量名全部显示为 `***`。环境变量在打开 COS 连接时才读取。
+每个连接独立选择一种方式。同一连接内 ID、密钥和可选的临时令牌必须同源，字段缺失或为空时不会从另一组补齐。长期凭据省略令牌字段。`config validate` 只校验配置，`config show` 将凭据值和环境变量名全部显示为 `***`。只有打开 COS 连接或导出该目标的交接包时才读取凭据环境变量。
 
 **直接填写会在磁盘上保存明文凭据。** 请限制文件访问权限，避免将其放入仓库、游戏输入或分发包。目标、前缀和上传参数仍在主配置中，完整示例见 `java -jar $jar docs storage/cos`。
 
@@ -69,30 +87,25 @@ java -jar $jar scan --input ./client --no-external --details
 
 扫描只读输入，在项目的 `.publisher/reports/` 保存完整报告，`.publisher/logs/` 记录每日摘要。输入与工作目录须分离。默认允许查询平台。`--offline` 可复用已有来源缓存，`--no-external` 完全自托管。检查降级的 JAR、排除原因和分发许可。退出码 4 表示扫描阻塞，12 表示工作目录被占用。详见 `docs commands/scan`。
 
-## 交接已有签名密钥
+## 交接发布项目
 
-只负责上传或验签的同事使用已签名产物和独立可信公钥即可。只有获得签名授权的接收方才需要私钥。拿到私钥的人可以为该密钥信任范围内的整合包签名，删除 ZIP 或修改口令无法撤销已恢复的副本。
+仅向获准签名和发布的成员交接。只负责上传或验签的同事使用已签名产物和独立可信公钥即可。
 
-**发送方**在受保护的签名机执行。示例路径请换成实际的本地私有目录。`--prompt` 隐藏输入并要求确认两次。口令至少 4 个字符，不能全为空白。实际交接建议用密码管理器生成长随机口令。
-
-```powershell
-java -jar $jar key export --input D:\Signing\current --output D:\Transfer\pack-keys.zip --prompt
-```
-
-源目录只能有一套密钥，支持 `private.der` 和 `public.der`，或 `private-key.pem` 和 `public-key.pem`。其他文件不打包。两份文件都使用 AES-256 加密，文件名可见。归档与口令分渠道交接，另行确认发送方和公钥指纹。
-
-**接收方**通过独立可信渠道取得 64 位十六进制指纹，再导入。仅接受本工具生成的密钥包。示例按 DER 命名，PEM 请将末行改为 `private-key.pem`。
+在签名机的项目目录中，用可执行发行 JAR 导出一个目标。省略 `--target` 时使用 `publish.target`。将示例改为实际目标和仓库外的私有输出路径。
 
 ```powershell
-$fingerprint = Read-Host '输入独立核实的公钥 SHA-256 指纹'
-java -jar $jar key import --input D:\Transfer\pack-keys.zip --output D:\Signing\received --fingerprint $fingerprint --prompt
-if ($LASTEXITCODE -ne 0) { throw '密钥导入失败' }
-$env:PACK_PRIVATE_KEY_PATH = (Resolve-Path D:\Signing\received\private.der).Path
+java -jar $jar handoff export --target production --output .\team.zip
+if ($LASTEXITCODE -ne 0) { throw '项目导出失败' }
+Get-FileHash -LiteralPath .\team.zip -Algorithm SHA256
 ```
 
-导入前校验两个条目的完整性和密钥配对。`--fingerprint` 可选，省略后只能确认配对，无法确认来源。原始文件名与内容保留，不覆盖已有密钥或 ZIP。**恢复的私钥为明文文件**，请使用受保护目录。密钥和 ZIP 均应远离仓库、整合包输入、发布产物、同步盘和公开存储。导入不会修改 `signing.trusted_public_keys`、启动器信任或订阅地址。
+默认从 `PACK_HANDOFF_PASSWORD` 取口令。没有设置时，交互终端隐藏输入并要求确认两次。口令至少 16 个字符，不能全为空白，建议由密码管理器生成。用 `--prompt` 强制终端输入，或用 `--password-env <变量名>` 指定口令变量。`--prompt` 与 `--json`、`--password-env` 互斥。
 
-无终端时由密钥管理器注入 `PACK_KEY_ARCHIVE_PASSWORD`，也可传 `--password-env <变量名>`。用完清除环境变量。口令值不能作为参数传入。`--prompt` 与 `--json`、`--password-env` 互斥。更多说明见 `java -jar $jar docs commands/key`。
+`team.zip` 内有可直接解压的 `pack-publisher.jar`、使用说明和加密的 `project.zip`。导出会保留符合扫描规则的输入原件、所选目标的配置及订阅历史、整合包私钥和可信公钥。**COS 目标还会导出实际凭据，即使原配置只引用了环境变量。** 导出前确认接收人可以使用这些权限并复核文件分发许可。存在相关未完成事务时，先按 `docs recovery` 恢复。
+
+将完整 ZIP 与口令分开传递。接收人先通过独立可信渠道核对整个 ZIP 的 SHA-256，再解压外层并按[团队上手指南](QUICKSTART.md#接手发布项目)操作。无需源码、Gradle、重新生成密钥或设置私钥路径。具体参数见 `java -jar $jar docs commands/handoff`。
+
+交接不会自动发布。导入的私钥和 COS 凭据是明文文件，请保护整个项目目录。删除 ZIP、修改口令或撤销 COS 凭据都不能收回已有的签名私钥副本。
 
 ## 构建候选
 

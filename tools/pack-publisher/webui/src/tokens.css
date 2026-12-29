@@ -1,0 +1,56 @@
+:root {
+  --paper: #f8f4ee;
+  --ink: #1f1c19;
+  --accent: #e43b21;
+  --secondary: #51483f;
+  --muted: #6b6157;
+  --subtle: #756c62;
+  --surface: #fff;
+  --input: #fffdf8;
+  --input-border: #8f8375;
+  --selected: #f4eddf;
+  --disabled: #e9e4dc;
+  --dialog: #faf9f5;
+  --border: #bdb8ae;
+  --line: rgb(40 35 30 / 12%);
+  --scrim: rgb(36 28 22 / 32%);
+  --link: #a33019;
+  --action: #b62916;
+  --hover: #ba2d18;
+  --danger: #a33019;
+  --success: #455e3a;
+  --on-ink: #fafaf8;
+  --mono: "Cascadia Mono", Consolas, monospace;
+  --standard: cubic-bezier(.25, .1, .25, 1);
+  --decelerate: cubic-bezier(0, 0, .58, 1);
+  font: 1rem/1.65 "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+  overflow-wrap: anywhere;
+  scrollbar-gutter: stable;
+  scroll-padding: 24px 0 128px;
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+body, h1, h2, h3, p, ul, ol, figure, dl, dd { margin: 0; }
+body:has(dialog[open]) { overflow: hidden; }
+h1 { font-size: clamp(1.625rem, 2.6vw, 2rem); font-weight: 800; letter-spacing: -.035em; line-height: 1.25; }
+h2 { font-size: 1.375rem; line-height: 1.35; }
+h3 { font-size: 1.125rem; line-height: 1.5; }
+small { font-size: .875rem; color: var(--muted); }
+code { font: .9em/1.55 var(--mono); }
+button, input, textarea { color: inherit; font: inherit; margin: 0; }
+button { background: none; border: none; padding: 0; cursor: pointer; overflow-wrap: anywhere; }
+button:disabled, label:has(input:disabled) { cursor: not-allowed; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+[tabindex="-1"]:is(h1, main, section, div):focus { outline: none; }
+[hidden] { display: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+@media (forced-colors: active) {
+  button { border: 1px solid ButtonText; }
+  :focus-visible { outline-color: Highlight; }
+}

@@ -294,6 +294,88 @@ class PackSubscriptionTest {
         assertSame(PackModAccess.READ_ONLY, PackModAccess.load(instance, List.of()));
     }
 
+    /// Editors keep their local changes while players continue to receive signed updates.
+    @Test
+    void authoringInstance(@TempDir Path root) throws Exception {
+        assumeTrue(Distribution.DEVELOPMENT);
+        var manager = target(root);
+        var source = Subscription.parse(main.toString(), encoded(signer));
+        var approved = PackTrust.installed(PackSettings.DEFAULT.approve(source));
+        publishRevision(main, 1, "first");
+        var installer = new PackInstall(manager, PackTrust.custom(source));
+        var id = installer.install(main).run();
+        manager.getGameRepository().refresh();
+        var instance = installer.verifyInstalled(manager.getGameRepository().getInstance(id));
+        var signed = new PackSubscriptions(instance, approved).load().orElseThrow();
+        assertFalse(PackAuthoring.active(instance, signed));
+        assertThrows(IOException.class, () -> PackAuthoring.set(instance, trust, true));
+        PackAuthoring.set(instance, approved, true);
+        assertTrue(PackAuthoring.active(instance, signed));
+        var file = instance.getInstanceRoot().resolve("config/channel.txt");
+        Files.writeString(file, "editing");
+        publishRevision(main, 2, "second");
+        int before = requests.get();
+        var game = new PackGame();
+        var check = new PackCheck(instance, manager, () -> approved, game);
+        try {
+            assertEquals(PackCheck.Result.LAUNCH, check.run(true).run(), check::message);
+            assertThrows(IOException.class, () -> PackAuthoring.set(instance, approved, false));
+        } finally {
+            game.release();
+        }
+        assertEquals(before, requests.get());
+        assertEquals("editing", Files.readString(file));
+        assertEquals(PackCheck.Result.DONE, check.manual(false).run(), check::message);
+        assertTrue(check.message().contains("v2"));
+        assertEquals(before + 2, requests.get());
+        assertEquals("editing", Files.readString(file));
+        assertEquals(signed, new PackSubscriptions(instance, approved).load().orElseThrow());
+        assertFalse(game.launching());
+        var home = instance.getInstanceRoot().resolve(".hmcl/state/yanyuge-pack");
+        var pending = Files.createFile(home.resolve("publisher.pending"));
+        assertEquals(PackCheck.Result.FAILED, check.manual(false).run());
+        assertEquals(before + 2, requests.get());
+        assertEquals(PackCheck.Result.REPAIR, check.run(false).run());
+        assertThrows(IOException.class, () -> PackAuthoring.set(instance, approved, false));
+        Files.delete(pending);
+        PackAuthoring.set(instance, approved, false);
+        assertFalse(PackAuthoring.active(instance, signed));
+        assertEquals("editing", Files.readString(file));
+        assertEquals(PackCheck.Result.CONFIRM, check.manual(false).run(), check::message);
+        PackAuthoring.set(instance, approved, true);
+        assertEquals(PackCheck.Result.FAILED, check.manual(true).run());
+        assertEquals("editing", Files.readString(file));
+        PackAuthoring.set(instance, approved, false);
+        try {
+            assertEquals(PackCheck.Result.LAUNCH, check.run(true).run(), check::message);
+        } finally {
+            game.release();
+        }
+        assertEquals("second", Files.readString(file));
+    }
+
+    /// The development footer offers both actions even on an empty repository, without opening a window.
+    @Test
+    @EnabledIf("org.jackhuang.hmcl.JavaFXLauncher#isStarted")
+    void installMenu() throws Exception {
+        fx(() -> {
+            var owner = new com.jfoenix.controls.JFXButton();
+            var footer = xin.yanyuge.launcher.ui.LauncherHome.installActions(owner, new PackLaunch());
+            if (Distribution.DEVELOPMENT) {
+                var actions = assertInstanceOf(javafx.scene.layout.VBox.class, footer).getChildren();
+                assertEquals(2, actions.size());
+                var standard = assertInstanceOf(ButtonBase.class, actions.get(0));
+                var test = assertInstanceOf(ButtonBase.class, actions.get(1));
+                assertEquals(PackLaunch.title(), standard.getText());
+                assertNotEquals(standard.getText(), test.getText());
+                assertEquals(44, test.getMinHeight());
+            } else {
+                assertInstanceOf(ButtonBase.class, footer);
+            }
+            return true;
+        });
+    }
+
     /// Drive the actual JavaFX actions against signed metadata without opening a player workspace or starting a game.
     @Test
     @EnabledIf("org.jackhuang.hmcl.JavaFXLauncher#isStarted")
@@ -347,6 +429,17 @@ class PackSubscriptionTest {
             ((ButtonBase) pane.lookup("#pack-reset")).fire();
             assertNull(Objects.requireNonNull(settings.developmentPacksProperty().get()).custom());
             assertTrue(((TextField) pane.lookup("#pack-key")).getText().isEmpty());
+            var continued = new AtomicInteger();
+            var dialog = new PackSettingsPane(settings, continued::incrementAndGet);
+            new Scene(dialog, 500, 400);
+            dialog.applyCss();
+            dialog.layout();
+            ((TextField) dialog.lookup("#pack-address")).setText(directory.toString());
+            ((TextField) dialog.lookup("#pack-key")).setText(encoded(signer));
+            ((ButtonBase) dialog.lookup("#pack-save")).fire();
+            assertEquals(1, continued.get());
+            assertEquals(directory.toString(), ((TextField) pane.lookup("#pack-address")).getText());
+            assertNull(dialog.lookup("#pack-reset"));
             return true;
         });
         assertEquals(2, requests.get());
@@ -792,6 +885,150 @@ class PackSubscriptionTest {
         assertFalse(check.managed());
         assertEquals(0, requests.get());
         assertTrue(Files.notExists(instance.getInstanceRoot().resolve(".hmcl")));
+    }
+
+    /// One manual click follows the clicked instance, waits for consent and never admits a game.
+    @Test
+    void manualUpdate(@TempDir Path root) throws Exception {
+        var manager = registered(root);
+        var instance = manager.getGameRepository().getInstance(new GameInstanceID("Test"));
+        var store = new PackSubscriptions(instance, trust);
+        URI channel = main.resolve("/another/");
+        publishRevision(channel, 1, "first");
+        store.saveInstalled(client.fetch(channel));
+        Path file = Files.createDirectories(instance.getInstanceRoot().resolve("config")).resolve("channel.txt");
+        Files.writeString(file, "first");
+        var game = new PackGame();
+        var check = new PackCheck(instance, manager, () -> trust, game);
+        assertTrue(check.managed());
+        requests.set(0);
+        assertEquals(PackCheck.Result.DONE, check.manual(false).run(), check::message);
+        assertTrue(check.message().contains("v1"));
+        assertEquals(2, requests.get());
+        assertFalse(game.launching());
+
+        publishRevision(channel, 2, "second");
+        assertEquals(PackCheck.Result.CONFIRM, check.manual(false).run(), check::message);
+        assertTrue(check.message().contains("v2"));
+        assertEquals(4, requests.get());
+        assertEquals("first", Files.readString(file));
+        assertEquals(1, store.load().orElseThrow().manifest().revision());
+        assertFalse(game.launching());
+        var update = check.manual(true);
+        assertTrue(update.executor().test());
+        assertEquals(PackCheck.Result.DONE, update.getResult(), check::message);
+        assertEquals(5, requests.get());
+        assertEquals("second", Files.readString(file));
+        assertEquals(2, store.load().orElseThrow().manifest().revision());
+        assertFalse(game.launching());
+        try (var ignored = PackUpdate.gameLease(instance)) {
+            assertFalse(check.pending());
+        }
+    }
+
+    /// A new revision with the same label requires consent. A changed plan or bad signature cannot write.
+    @Test
+    void manualReview(@TempDir Path root) throws Exception {
+        var manager = registered(root);
+        var instance = manager.getGameRepository().getInstance(new GameInstanceID("Test"));
+        var store = new PackSubscriptions(instance, trust);
+        publish(main, VECTOR);
+        store.saveInstalled(client.fetch(main));
+        var game = new PackGame();
+        var check = new PackCheck(instance, manager, () -> trust, game);
+        publish(main, VECTOR.replace("\"revision\":1", "\"revision\":2"));
+        assertEquals(PackCheck.Result.CONFIRM, check.manual(false).run(), check::message);
+        assertTrue(check.message().contains("2"));
+        assertEquals(PackCheck.Result.DONE, check.manual(true).run(), check::message);
+        assertEquals(2, store.load().orElseThrow().manifest().revision());
+
+        publishRevision(main, 3, "third");
+        assertEquals(PackCheck.Result.CONFIRM, check.manual(false).run(), check::message);
+        Path file = Files.createDirectories(instance.getInstanceRoot().resolve("config")).resolve("channel.txt");
+        Files.writeString(file, "changed after review");
+        assertEquals(PackCheck.Result.FAILED, check.manual(true).run());
+        assertEquals("changed after review", Files.readString(file));
+        assertEquals(2, store.load().orElseThrow().manifest().revision());
+        publish(main, VECTOR, KeyPairGenerator.getInstance("Ed25519").generateKeyPair());
+        assertEquals(PackCheck.Result.FAILED, check.manual(false).run());
+        assertEquals("changed after review", Files.readString(file));
+        int before = requests.get();
+        Files.writeString(instance.getModpackConfigurationFile(), "{\"type\":\"YanyugeServer\",\"manifest\":");
+        assertTrue(check.managed());
+        assertEquals(PackCheck.Result.FAILED, check.manual(false).run());
+        assertEquals(before, requests.get());
+        assertFalse(game.launching());
+    }
+
+    /// A manual check explains local loader drift before any repair and refreshes the original instance.
+    @Test
+    void manualLoader(@TempDir Path root) throws Exception {
+        var manager = registered(root);
+        var instance = manager.getGameRepository().getInstance(new GameInstanceID("Test"));
+        publish(main, VECTOR);
+        var installed = client.fetch(main);
+        new PackSubscriptions(instance, trust).saveInstalled(installed);
+        Path live = instance.getManifestFile();
+        String edited = Files.readString(live).replace("47", "47.2.0");
+        Files.writeString(live, edited);
+        var game = new PackGame();
+        var pin = installed.manifest().game();
+        var check = new PackCheck(instance, PackLoaderTest.manager(instance, pin), () -> trust, game);
+        requests.set(0);
+        assertEquals(PackCheck.Result.CONFIRM, check.manual(false).run(), check::message);
+        assertTrue(check.message().contains("47.2.0"));
+        assertEquals(edited, Files.readString(live));
+        assertEquals(PackCheck.Result.DONE, check.manual(true).run(), check::message);
+        assertEquals(2, requests.get());
+        assertEquals("47", PackLoader.installed(instance.getRepository().getInstance(instance.getId()), pin));
+        assertFalse(game.launching());
+    }
+
+    /// A same-release repair cannot write while a launch owns the instance, and can be retried afterwards.
+    @Test
+    void manualRepair(@TempDir Path root) throws Exception {
+        var manager = registered(root);
+        var instance = manager.getGameRepository().getInstance(new GameInstanceID("Test"));
+        publishRevision(main, 1, "first");
+        new PackSubscriptions(instance, trust).saveInstalled(client.fetch(main));
+        Path file = Files.createDirectories(instance.getInstanceRoot().resolve("config")).resolve("channel.txt");
+        Files.writeString(file, "changed");
+        var check = new PackCheck(instance, manager, () -> trust, new PackGame());
+        assertEquals(PackCheck.Result.CONFIRM, check.manual(false).run(), check::message);
+        try (var ignored = PackUpdate.gameLease(instance)) {
+            var repair = check.manual(true);
+            assertTrue(repair.executor().test());
+            assertEquals(PackCheck.Result.FAILED, repair.getResult(), check::message);
+            assertEquals("changed", Files.readString(file));
+        }
+        assertEquals(PackCheck.Result.CONFIRM, check.manual(false).run(), check::message);
+        assertEquals("changed", Files.readString(file));
+        assertEquals(PackCheck.Result.DONE, check.manual(true).run(), check::message);
+        assertEquals("first", Files.readString(file));
+    }
+
+    /// Fire the real HMCL buttons in an isolated scene. Acknowledging or cancelling never starts work.
+    @Test
+    @EnabledIf("org.jackhuang.hmcl.JavaFXLauncher#isStarted")
+    void manualDialogs() throws Exception {
+        fx(() -> {
+            for (var result : List.of(PackCheck.Result.CONFIRM, PackCheck.Result.FAILED, PackCheck.Result.DONE)) {
+                var clicks = new AtomicInteger();
+                var dialog = PackManualUpdate.dialog(result, "Test · v1", clicks::incrementAndGet);
+                new Scene(dialog, 450, 240);
+                dialog.applyCss();
+                dialog.layout();
+                dialog.getCancelButton().fire();
+                assertEquals(0, clicks.get());
+                if (result != PackCheck.Result.DONE) {
+                    var retry = PackManualUpdate.dialog(result, "Test · v1", clicks::incrementAndGet);
+                    var action = assertInstanceOf(ButtonBase.class, retry.lookup(".dialog-accept"));
+                    action.fire();
+                    assertEquals(1, clicks.get());
+                }
+            }
+            return true;
+        });
     }
 
     /// No key lookup, hash or repair when checks are off, even for an externally disabled required mod.

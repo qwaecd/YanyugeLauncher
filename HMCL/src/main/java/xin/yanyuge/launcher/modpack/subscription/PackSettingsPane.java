@@ -2,6 +2,8 @@
 package xin.yanyuge.launcher.modpack.subscription;
 
 import com.jfoenix.controls.JFXTextField;
+import javafx.beans.value.ChangeListener;
+import javafx.beans.value.WeakChangeListener;
 import javafx.css.PseudoClass;
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
@@ -32,7 +34,7 @@ public final class PackSettingsPane extends VBox {
     /// Identifies the rejected input and its explanation until the draft changes.
     private static final PseudoClass INVALID = PseudoClass.getPseudoClass("pack-invalid");
 
-    /// The current workspace, also used by the two home-page installation actions.
+    /// The current workspace, shared by test installation and the empty-repository shortcut.
     private final LauncherSettings settings;
 
     /// Full public directory, including the final slash.
@@ -47,12 +49,29 @@ public final class PackSettingsPane extends VBox {
     /// Plain text only, including values from a verified publication.
     private final Label result = new Label();
 
+    /// The home dialog may save a different subscription while the preloaded settings page is detached.
+    private final ChangeListener<@Nullable PackSettings> changed = (observable, before, after) -> {
+        @Nullable var previous = before == null ? null : before.custom();
+        @Nullable var next = after == null ? null : after.custom();
+        if (!Objects.equals(previous, next)) {
+            display(next);
+            clearResult();
+        }
+    };
+
     /// Builds a workspace-local editor using the surrounding launcher settings controls.
     public PackSettingsPane(LauncherSettings settings) {
+        this(settings, null);
+    }
+
+    /// The installation dialog can continue after the user saves a complete test subscription.
+    PackSettingsPane(LauncherSettings settings, @Nullable Runnable onSave) {
         super(8);
         if (!Distribution.DEVELOPMENT)
             throw new IllegalStateException("Custom pack subscriptions disabled");
         this.settings = settings;
+        if (onSave == null)
+            settings.developmentPacksProperty().addListener(new WeakChangeListener<>(changed));
         getStyleClass().add("yanyuge-pack-settings");
         getStylesheets().add("/yanyuge/css/pack.css");
         current.getStyleClass().add("pack-target");
@@ -72,8 +91,8 @@ public final class PackSettingsPane extends VBox {
         fields.addRow(0, fieldLabel(text("订阅地址", "Directory URL"), address), address);
         fields.addRow(1, fieldLabel(text("测试公钥", "Test public key"), key), key);
 
-        var help = new Label(text("填写 CLI 的完整 public_url，保留末尾的 /。只影响新安装，已有实例继续使用原订阅。",
-                "Use the exact CLI public_url, including the final /. Existing instances keep their subscriptions."));
+        var help = new Label(text("粘贴团队提供的测试地址和公钥，保留地址末尾的 /。已有实例继续使用原订阅。",
+                "Paste the team's test URL including its final / and the public key. Existing instances keep their subscriptions."));
         help.setWrapText(true);
         help.getStyleClass().add("subtitle");
         var verify = FXUtils.newBorderButton(text("验证订阅", "Verify subscription"));
@@ -82,7 +101,11 @@ public final class PackSettingsPane extends VBox {
         verify.setId("pack-verify");
         save.setId("pack-save");
         reset.setId("pack-reset");
-        var actions = new FlowPane(10, 8, verify, save, reset);
+        var actions = new FlowPane(10, 8, verify, save);
+        if (onSave == null)
+            actions.getChildren().add(reset);
+        else
+            save.setText(text("保存并继续", "Save and continue"));
         actions.setAlignment(Pos.CENTER_LEFT);
         save.setDisable(!settings.isSavable());
         reset.setDisable(!settings.isSavable());
@@ -101,8 +124,11 @@ public final class PackSettingsPane extends VBox {
         });
         save.setOnAction(event -> {
             @Nullable Subscription draft = input();
-            if (draft != null)
+            if (draft != null) {
                 save(draft);
+                if (onSave != null)
+                    onSave.run();
+            }
         });
         reset.setOnAction(event -> save(null));
         address.textProperty().addListener(observable -> clearResult());
@@ -171,8 +197,9 @@ public final class PackSettingsPane extends VBox {
     private void display(@Nullable Subscription source) {
         address.setText(source == null ? "" : source.directory());
         key.setText(source == null ? "" : source.publicKey());
-        current.setText(source == null ? text("新安装使用默认订阅  ", "Default for new installs  ") + PackSettings.MAIN
-                : text("新安装使用测试订阅  ", "Test subscription for new installs  ") + source.directory());
+        current.setText(source == null ? text("尚未配置测试订阅", "No test subscription configured")
+                : text("测试订阅  ", "Test subscription  ") + source.directory()
+                + text("\n空仓库首次启动时也会使用此订阅。", "\nThe first launch in an empty directory uses this subscription too."));
     }
 
     /// Fetch just the two metadata files using the installation client and return a sanitized summary.

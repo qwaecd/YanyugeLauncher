@@ -30,7 +30,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Consumer;
 
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 import static java.nio.file.StandardOpenOption.*;
@@ -38,13 +37,38 @@ import static java.nio.file.StandardOpenOption.*;
 /// 将已校验配置转换为扫描请求，在私有工作目录锁内生成报告。
 @NotNullByDefault
 final class ScanCommand {
+    /// 扫描调用侧可在完整复查之后、查询外部来源之前否决过期的文件选择。
+    @NotNullByDefault
+    @FunctionalInterface
+    interface Progress extends java.util.function.Consumer<String> {
+        /// 在工作锁内复核本次扫描。普通命令无需与页面选择比较。
+        default void reviewed(ScanResult scan) throws IOException, GeneralSecurityException {
+        }
+
+        /// 仅报告实际参与匹配的模组数量及当前路径。命令行沿用原扫描输出。
+        default void resolving(String path, int completed, int total) {
+        }
+
+        /// 平台来源已确定，开始本地构建和验签。
+        default void signing() {
+        }
+    }
+
     /// 省略不存在的身份字段，尤其是降级的 JAR。
     private static final Gson GSON = new Gson();
 
     /// 工作目录相对于配置文件所在地。
     private final Path work;
+    /// 用于识别和验证组包实例的项目配置文件。
+    private final Path project;
+    /// 与本地输入关联的上一次有效选择。
+    private final ProjectSettings settings;
     /// 核心扫描参数，不传入任何凭据。
     private final ScanRequest request;
+    /// 私钥引用只解析一次，扫描保护和实际签名、交接使用同一路径。
+    private final @Nullable Path privateKey;
+    /// 按配置顺序保存的可信公钥位置。
+    private final @Unmodifiable List<Path> trustedKeys;
 
     /// 项目目录和配置只在命令内部使用。
     private final Path base;
@@ -70,6 +94,14 @@ final class ScanCommand {
 
     /// 解析相对路径，私钥只记录保护位置，不读取内容。
     ScanCommand(Path file, JsonObject config, boolean build, Set<String> flags, @Nullable InetSocketAddress proxy) {
+        this(file, config, build, flags, proxy, new ProjectSettings());
+    }
+
+    /// 复用已经核对的项目设置，构建期间不再打开配置。
+    ScanCommand(Path file, JsonObject config, boolean build, Set<String> flags, @Nullable InetSocketAddress proxy,
+                ProjectSettings settings) {
+        this.settings = settings;
+        this.project = file;
         this.proxy = proxy;
         this.flags = Set.copyOf(flags);
         this.config = config;
@@ -86,12 +118,14 @@ final class ScanCommand {
         excluded.add(base.resolve(config.getAsJsonObject("output").get("directory").getAsString()).normalize());
         if (publish.has("storage_config"))
             excluded.add(base.resolve(publish.get("storage_config").getAsString()).normalize());
+        @Nullable String variable = field(signing, "private_key_env");
         @Nullable String key = signing.has("private_key_file") ? field(signing, "private_key_file")
-                : System.getenv(signing.get("private_key_env").getAsString());
-        if (key != null && !key.isBlank())
-            excluded.add(base.resolve(key).normalize());
-        for (String path : list(signing, "trusted_public_keys"))
-            excluded.add(base.resolve(path).normalize());
+                : variable == null ? null : System.getenv(variable);
+        privateKey = key == null || key.isBlank() ? null : base.resolve(key).normalize();
+        if (privateKey != null)
+            excluded.add(privateKey);
+        trustedKeys = list(signing, "trusted_public_keys").stream().map(path -> base.resolve(path).normalize()).toList();
+        excluded.addAll(trustedKeys);
         var rules = new ArrayList<ScanRequest.Rule>();
         for (var element : config.getAsJsonArray("rules")) {
             var rule = element.getAsJsonObject();
@@ -103,6 +137,32 @@ final class ScanCommand {
                 list(config.getAsJsonObject("sources"), "force_local"), excluded);
     }
 
+    /// 项目交接复用构建时的路径保护与文件规则，不查询平台或加载缓存。
+    ScanRequest request() {
+        return request;
+    }
+
+    /// 签名及交接需要已经配置的私钥路径，单纯扫描无需提供。
+    Path privateKey() throws java.security.InvalidKeyException {
+        if (privateKey == null)
+            throw new java.security.InvalidKeyException();
+        return privateKey;
+    }
+
+    /// 交接保留全部可信公钥，以便后续校验历史版本。
+    @Unmodifiable List<Path> trustedKeys() {
+        return trustedKeys;
+    }
+
+    /// 限制外部更新说明的大小与来源，交接时也不能通过它复制签名文件或配置。
+    String changelogFile() throws IOException {
+        Path file = base.resolve(config.getAsJsonObject("pack").get("changelog_file").getAsString()).normalize();
+        if (request.protectedPaths().contains(file) || !ScanPaths.check(file).isRegularFile()
+                || Files.size(file) > 4 * 1024 * 1024)
+            throw new IOException();
+        return Files.readString(file);
+    }
+
     /// 只创建已经核对父目录的单级工作目录。
     private static void directory(Path path) throws IOException {
         if (Files.notExists(path, NOFOLLOW_LINKS))
@@ -112,7 +172,7 @@ final class ScanCommand {
     }
 
     /// 工作目录被占用时立即返回空值；输入树内不创建报告或锁。
-    @Nullable JsonObject run(Consumer<String> progress, List<String> warnings, List<String> errors,
+    @Nullable JsonObject run(Progress progress, List<String> warnings, List<String> errors,
                              boolean strict, boolean details) throws IOException, GeneralSecurityException, InterruptedException {
         if (work.startsWith(request.root()) || request.root().startsWith(work))
             throw new IOException();
@@ -122,29 +182,43 @@ final class ScanCommand {
              @Nullable java.nio.channels.FileLock lock = channel.tryLock()) {
             if (lock == null)
                 return null;
-            return execute(progress, warnings, errors, strict, details, flags.contains("--fast"));
+            @Nullable var editor = InstanceBinding.detect(project, config, request.root(), settings.bound);
+            try (@Nullable var lease = editor == null ? null : editor.lock(null)) {
+                if (editor != null && build) {
+                    if (settings.receiptDigest == null)
+                        throw new cn.qwaecd.publisher.core.VersionConflict("SYNC_REQUIRED");
+                    editor.checkLoader(config.getAsJsonObject("game").get("loader_version").getAsString());
+                }
+                @Nullable var result = execute(progress, warnings, errors, strict, details, flags.contains("--fast"));
+                if (result != null && editor != null)
+                    result.add("instance", editor.describe());
+                return result;
+            }
         } catch (OverlappingFileLockException e) {
             return null;
         }
     }
 
     /// 快速模式下复制发现摘要不符时，仅以完整读取方式重试一次。
-    private JsonObject execute(Consumer<String> progress, List<String> warnings, List<String> errors,
+    private JsonObject execute(Progress progress, List<String> warnings, List<String> errors,
                                boolean strict, boolean details, boolean fast)
             throws IOException, GeneralSecurityException, InterruptedException {
         Path cachePath = work.resolve("cache");
         var cache = new ScanCache(cachePath, fast);
         var result = PackScanner.scan(request, progress, cache);
+        progress.reviewed(result);
         var selection = new SourceSelection(config.getAsJsonObject("sources"), flags, cachePath, proxy);
         result.warnings().forEach(w -> warnings.add(message(w)));
         result.errors().forEach(e -> errors.add(message(e)));
-        selection.resolve(request.root(), result, warnings, errors);
+        selection.resolve(request.root(), result, warnings, errors, progress,
+                flags.contains("--refresh") || flags.contains("--no-external") ? null : settings);
         if (fast)
             warnings.add("快速模式可能漏检同大小且修改时间相同的外部文件变化");
         if (strict && !warnings.isEmpty())
             errors.add("严格模式不允许扫描警告");
         JsonObject data = new JsonObject();
         if (build && errors.isEmpty()) {
+            progress.signing();
             try {
                 build(result, data, selection.links);
             } catch (IOException e) {
@@ -178,31 +252,17 @@ final class ScanCommand {
             throws IOException, GeneralSecurityException {
         JsonObject pack = config.getAsJsonObject("pack");
         JsonObject game = config.getAsJsonObject("game");
-        JsonObject signing = config.getAsJsonObject("signing");
         String name = config.getAsJsonObject("publish").get("target").getAsString();
         String url = config.getAsJsonObject("targets").getAsJsonObject(name).get("public_url").getAsString();
         Path output = base.resolve(config.getAsJsonObject("output").get("directory").getAsString()).resolve(name).normalize();
-        @Nullable String key = signing.has("private_key_file") ? field(signing, "private_key_file")
-                : System.getenv(signing.get("private_key_env").getAsString());
-        if (key == null || key.isBlank())
-            throw new java.security.InvalidKeyException();
-        @Nullable String change = field(pack, "changelog");
-        if (pack.has("changelog_file")) {
-            Path file = base.resolve(pack.get("changelog_file").getAsString()).normalize();
-            // 主配置和共享存储配置可含 COS 凭据，不能通过更新说明绕过扫描保护。
-            if (request.protectedPaths().contains(file) || !ScanPaths.check(file).isRegularFile()
-                    || Files.size(file) > 4 * 1024 * 1024)
-                throw new IOException();
-            change = Files.readString(file);
-        }
+        @Nullable String change = pack.has("changelog_file") ? changelogFile() : field(pack, "changelog");
         var revision = pack.get("revision");
         var job = new BuildRequest(request.root(), work, output, url,
                 pack.get("id").getAsString(), pack.get("name").getAsString(), pack.get("version").getAsString(),
                 revision.getAsString().equals("auto") ? 0 : revision.getAsLong(), change,
                 game.get("minecraft").getAsString(), game.get("loader").getAsString(), game.get("loader_version").getAsString(),
-                base.resolve(key).normalize(), list(signing, "trusted_public_keys").stream()
-                        .map(path -> base.resolve(path).normalize()).toList(), scan);
-        var result = SnapshotBuilder.build(job, sources, flags.contains("--allow-unchanged"));
+                privateKey(), trustedKeys, scan);
+        var result = SnapshotBuilder.build(job, sources, flags.contains("--allow-unchanged"), settings.snapshot());
         data.addProperty("unchanged", result.unchanged());
         data.addProperty("reusedObjects", result.reusedObjects());
         data.addProperty("target", name);
@@ -213,7 +273,7 @@ final class ScanCommand {
     }
 
     /// 保留原因码及安全上下文，核心不依赖中文提示。
-    private static String message(String diagnostic) {
+    static String message(String diagnostic) {
         String code = diagnostic.split(" ", 2)[0];
         String label = switch (code) {
             case "PRIVATE" -> "受保护的私有路径";

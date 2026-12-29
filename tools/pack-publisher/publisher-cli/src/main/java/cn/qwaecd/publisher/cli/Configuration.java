@@ -36,7 +36,10 @@ final class Configuration {
     /// 字段路径对应的来源位置，不保留源文本。
     private final Map<String, String> positions = new HashMap<>();
 
-    /// 与可输出的配置树分离，只在选中 COS 连接后交给存储适配器。
+    /// 本次解析的原始设置与可复用的团队选择，独立于连接凭据。
+    final ProjectSettings settings = new ProjectSettings();
+
+    /// 与可输出的配置树分离，仅向选中连接的存储适配器或加密项目交接提供凭据。
     private final transient Map<String, CosStorage.Credentials> cosCredentials = new HashMap<>();
 
     /// 只允许读取通过配置校验的 COS 连接。
@@ -247,9 +250,28 @@ final class Configuration {
         JsonObject config = read(file, false);
         if (!errors.isEmpty())
             return new JsonObject();
+        mergeStorage(file, config.getAsJsonObject("publish"), config.getAsJsonObject("storage"));
+        return validate(config, overrides, publicOnly);
+    }
+
+    /// 只读取调用方指定的两个交接文件，不解析归档自报的共享路径。保留本地存储原始路径供核对。
+    JsonObject loadHandoff(Path file, Path shared) {
+        JsonObject config = read(file, false);
+        JsonObject connections = read(shared, true);
+        if (!errors.isEmpty())
+            return new JsonObject();
+        if (!config.getAsJsonObject("storage").isEmpty())
+            error("storage", "交接项目的存储连接必须独立保存");
+        config.add("storage", connections.get("storage"));
+        return validate(config, Map.of(), false);
+    }
+
+    /// 对普通项目和交接项目应用相同的字段约束及凭据隔离规则。
+    private JsonObject validate(JsonObject config, Map<String, String> overrides, boolean publicOnly) {
+        if (errors.isEmpty())
+            settings.capture(config);
         JsonObject publish = config.getAsJsonObject("publish");
         JsonObject storage = config.getAsJsonObject("storage");
-        mergeStorage(file, publish, storage);
         JsonObject pack = config.getAsJsonObject("pack");
         if (pack.has("changelog") && pack.has("changelog_file"))
             error("pack.changelog_file", "与 pack.changelog 互斥");

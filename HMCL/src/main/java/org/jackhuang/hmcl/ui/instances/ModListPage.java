@@ -150,6 +150,12 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
             }
         }));
 
+        if (xin.yanyuge.launcher.Distribution.DEVELOPMENT)
+            listenerHolder.add(FXUtils.onWeakChange(xin.yanyuge.launcher.modpack.subscription.PackAuthoringPane.changedProperty(), changed -> {
+                if (changed != null && changed == gameInstance)
+                    loadMods(changed.getModManager());
+            }));
+
         initializeView();
     }
 

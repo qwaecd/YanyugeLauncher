@@ -14,6 +14,7 @@ import java.security.PublicKey;
 import java.security.SignatureException;
 import java.time.Instant;
 import java.util.*;
+import java.util.function.BiConsumer;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
@@ -21,9 +22,11 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 /// 按订阅地址隔离的已用序号。历史只保存签名元数据，不保存文件对象。
 @NotNullByDefault
 public final class PublicationHistory {
-    /// 只有实际完成存储或公开复验的调用方可以登记历史。
+    /// 同步只证明已采用存储中的签名版本，不代表本机曾完成上传或公开复验。
     @NotNullByDefault
     public enum State {
+        /// 从存储端读取并采用的签名清单。
+        SYNCED,
         /// 已完成存储复验。
         STORED,
         /// 已完成公开复验。
@@ -32,7 +35,12 @@ public final class PublicationHistory {
 
     /// 已占用的最高序号和最后公开成功的基线。
     @NotNullByDefault
-    record Baseline(@Nullable SignedManifest used, @Nullable SignedManifest published) {
+    record Baseline(@Nullable SignedManifest used, @Nullable SignedManifest published, @Nullable State state) {
+        /// 单独核对远端原始字节时无需读取本地发布状态。
+        Baseline(@Nullable SignedManifest used, @Nullable SignedManifest published) {
+            this(used, published, null);
+        }
+
         /// 拒绝降级和相同序号的不同内容。
         void check(SignedManifest candidate) throws VersionConflict {
             if (used == null)
@@ -61,8 +69,35 @@ public final class PublicationHistory {
         key = SignedManifest.digest(url.getBytes(UTF_8));
     }
 
+    /// 本机该订阅最新已用序号，零表示没有可信历史。事务存在时仍须在实际操作中重新验证归属。
+    @NotNullByDefault
+    public record Summary(long revision, @Nullable String version, @Nullable State state, boolean pending) {
+    }
+
+    /// 只读提示，不推断远端状态，也不授予覆盖或恢复权限。
+    public Summary summary(String target) throws IOException, GeneralSecurityException {
+        boolean pending = false;
+        try {
+            checkTransactions(target);
+        } catch (VersionConflict conflict) {
+            pending = true;
+        }
+        var baseline = read();
+        @Nullable SignedManifest used = baseline.used();
+        return used == null ? new Summary(0, null, null, pending)
+                : new Summary(used.revision(), used.json().get("version").getAsString(),
+                baseline.state(), pending);
+    }
+
     /// 必须在工作锁内检查。无法识别的未完成事务按可能涉及本目标处理。
     void checkTransactions(String target) throws IOException {
+        if (!Files.notExists(SyncFiles.pending(work), NOFOLLOW_LINKS))
+            throw new VersionConflict("SYNC_RECOVERY");
+        checkPublications(target);
+    }
+
+    /// 修复本机输入时同样不能与待恢复的发布交叉。
+    void checkPublications(String target) throws IOException {
         Path root = work.resolve("transactions");
         if (Files.notExists(root, NOFOLLOW_LINKS))
             return;
@@ -83,12 +118,18 @@ public final class PublicationHistory {
 
     /// 历史状态只用于区分发布阶段，签名、清单摘要及序号必须独立匹配。
     Baseline read() throws IOException, GeneralSecurityException {
+        return read((manifest, receipt) -> {});
+    }
+
+    /// 每次验签后交出本次读取的快照和记录，避免交接时二次打开路径导致字节变化。
+    Baseline read(BiConsumer<SignedManifest, JsonObject> verified) throws IOException, GeneralSecurityException {
         Path root = work.resolve("history").resolve(key);
         if (Files.notExists(root, NOFOLLOW_LINKS))
             return new Baseline(null, null);
         ScanPaths.check(root);
         @Nullable SignedManifest used = null;
         @Nullable SignedManifest published = null;
+        @Nullable State latest = null;
         try (var directories = Files.newDirectoryStream(root, "revision-*")) {
             for (Path dir : directories) {
                 var signed = SignedManifest.load(dir, anchors, url);
@@ -100,16 +141,20 @@ public final class PublicationHistory {
                     throw new SignatureException("INVALID_HISTORY");
                 if (used != null)
                     used.compatible(signed.json());
-                if (used == null || signed.revision() > used.revision())
+                var state = State.valueOf(receipt.get("state").getAsString());
+                if (used == null || signed.revision() > used.revision()) {
                     used = signed;
-                if (State.valueOf(receipt.get("state").getAsString()) == State.PUBLISHED
+                    latest = state;
+                }
+                if (state == State.PUBLISHED
                         && (published == null || signed.revision() > published.revision()))
                     published = signed;
+                verified.accept(signed, receipt);
             }
         } catch (RuntimeException e) {
             throw new SignatureException("INVALID_HISTORY");
         }
-        return new Baseline(used, published);
+        return new Baseline(used, published, latest);
     }
 
     /// 目标已有成功记录时拒绝把丢失的元数据当作空站点。
@@ -137,6 +182,13 @@ public final class PublicationHistory {
     public void record(Path output, String target, String storage, State state) throws IOException, GeneralSecurityException {
         var current = SignedManifest.load(output, anchors, url);
         SnapshotBuilder.verify(output, anchors, url, current.raw());
+        remember(current, target, storage, state);
+        WorkingCopy.published(work, current);
+    }
+
+    /// 在工作锁内保存已验签的存储快照。同步不会把已有的公开复验降级。
+    void remember(SignedManifest current, String target, String storage, State state)
+            throws IOException, GeneralSecurityException {
         Baseline history = read();
         history.check(current);
         Path root = work.resolve("history").resolve(key);
@@ -158,7 +210,7 @@ public final class PublicationHistory {
             receipt.addProperty("changed", diff.changed().size());
             receipt.addProperty("newLocalBytes", diff.newLocalBytes());
         }
-        if (!exists || state == State.PUBLISHED)
+        if (!exists || state == State.PUBLISHED || State.SYNCED.name().equals(receipt.get("state").getAsString()))
             receipt.addProperty("state", state.name());
         if (!receipt.has("targets"))
             receipt.add("targets", new JsonObject());

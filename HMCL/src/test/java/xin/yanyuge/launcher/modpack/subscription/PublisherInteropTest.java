@@ -5,6 +5,7 @@ import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpServer;
 import org.jackhuang.hmcl.download.DefaultCacheRepository;
 import org.jackhuang.hmcl.download.DownloadProvider;
+import org.jackhuang.hmcl.game.GameInstanceID;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Unmodifiable;
 import org.junit.jupiter.api.Test;
@@ -127,9 +128,42 @@ class PublisherInteropTest {
             assertEquals(first.manifest().game(), restored.manifest().game());
             assertEquals(4, restored.manifest().revision());
             assertEquals(first.manifest().files(), restored.manifest().files());
+            if (Distribution.DEVELOPMENT)
+                editInstalledPack(root, trust, restored);
         } finally {
             server.stop(0);
         }
+    }
+
+    /// The standalone publisher must accept the launcher's real metadata, then leave that installation intact.
+    private static void editInstalledPack(Path root, PackTrust trust, PackTrust.Publication installed) throws Exception {
+        Path folder = Files.createDirectories(root.resolve("versions/Editor"));
+        Files.writeString(folder.resolve("Editor.json"), """
+                {"mainClass":"fixture.Main","root":true,"patches":[{"id":"game","version":"1.21.1"},{"id":"neoforge","version":"21.1.233"}]}""");
+        for (var file : installed.manifest().files()) {
+            Path destination = folder.resolve(file.path());
+            Files.createDirectories(destination.getParent());
+            Files.copy(root.resolve("client").resolve(file.path()), destination);
+        }
+        var repository = new PackWorkspace(root.resolve("versions"));
+        repository.refresh();
+        var instance = repository.getInstance(new GameInstanceID("Editor"));
+        var subscriptions = new PackSubscriptions(instance, trust);
+        subscriptions.saveInstalled(installed);
+        PackAuthoring.set(instance, trust, true);
+        run(root, "instance", "--input", folder.toString());
+        var plan = JsonParser.parseString(run(root, "sync", "--json")).getAsJsonObject().getAsJsonObject("data");
+        assertEquals("Editor", plan.getAsJsonObject("instance").get("name").getAsString());
+        assertEquals("4", plan.get("baseRevision").getAsString());
+        assertEquals(0, plan.get("conflicts").getAsInt());
+        run(root, "sync", "--apply", "--plan", plan.get("plan").getAsString());
+        assertEquals(installed, subscriptions.load().orElseThrow());
+        assertTrue(PackAuthoring.active(instance, installed));
+        Files.writeString(folder.resolve("config/editor.toml"), "enabled = true");
+        run(root, "build", "--offline", "--version", "v5");
+        assertTrue(Files.readString(root.resolve("dist/staging/manifest.json")).contains("config/editor.toml"));
+        run(root, "instance", "--unbind");
+        PackAuthoring.set(instance, trust, false);
     }
 
     /// Exercise the real commit and anonymous verification path with the standalone JAR.

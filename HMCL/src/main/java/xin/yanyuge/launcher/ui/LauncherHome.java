@@ -15,6 +15,7 @@ import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import org.jackhuang.hmcl.game.HMCLGameInstance;
@@ -26,6 +27,7 @@ import org.jackhuang.hmcl.ui.main.MainPage;
 import org.jackhuang.hmcl.util.javafx.BindingMapping;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
+import xin.yanyuge.launcher.Distribution;
 import xin.yanyuge.launcher.modpack.subscription.PackLaunch;
 
 import java.util.function.Consumer;
@@ -37,6 +39,16 @@ import static xin.yanyuge.launcher.Distribution.text;
 /// The original HBox continues to receive wheel events over the whole launch area.
 @NotNullByDefault
 public record LauncherHome(HBox actions, JFXButton launch, JFXButton menu) {
+    /// Keep release and CI menus unchanged. Only development builds offer a separate test installation.
+    public static Region installActions(JFXButton owner, PackLaunch launch) {
+        var standard = installAction(owner, () -> launch.start(true, owner::fire));
+        if (!Distribution.DEVELOPMENT)
+            return standard;
+        var test = installAction(owner, launch::startTest);
+        test.setText(text("安装测试整合包", "Install test pack"));
+        return new VBox(standard, test);
+    }
+
     /// Keep manual installation below the instance list and dismiss the popup before starting it.
     public static JFXButton installAction(Node owner, Runnable install) {
         var action = new JFXButton(PackLaunch.title(), SVG.DOWNLOAD.createIcon(18));

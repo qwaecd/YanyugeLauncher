@@ -2,7 +2,13 @@
 
 [返回阶段计划](README.md) · [下游架构约定](../architecture.md)
 
-## 首装和启动检查的取消
+## 手动更新入口
+
+实例列表和实例详情共用 [Instances.updateInstance](../../../HMCL/src/main/java/org/jackhuang/hmcl/ui/instances/Instances.java)。[PackManualUpdate](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackManualUpdate.java) 固定所点实例及其仓库，在工作线程识别订阅。只有其他整合包进入原向导。正式构建使用内置整合包公钥，开发构建的测试公钥仍受批准目录约束。
+
+手动检查复用 PackCheck 的恢复、验签和差异规划。确认后仅向 PackUpdate 提交刚才展示的计划，由它在锁内重新比较并检查游戏占用。此流程不申请游戏启动锁，不进入 LauncherHelper。组包模式下不按玩家规则比较工作目录，详见[手动检查更新](update.md#手动检查更新)。
+
+## 首装和更新检查的取消
 
 [PackProgress](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackProgress.java) 复用 TaskDialogPane 的取消回调和后台任务列表。点击取消或按 Esc 时，执行器先收到取消请求，随后窗口立即收起并提示后台清理。任务管理器仍持有队列位置直至实际停止。首装在队列完成回调中释放重复点击保护，排队时取消也能收尾。清理期间再次点击安装会提示稍后重试。
 
@@ -42,7 +48,7 @@ FX 线程读取继承设置、显示任务和纯文本弹窗。工作线程识�
 
 ## P4 首装接入
 
-- 首页空实例入口与独立按钮委托 [PackLaunch](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackLaunch.java)。等待首次已加载快照，按全仓库数量判空。已有实例但未选择时打开原选择菜单。正常选中实例的启动入口保持原样。
+- 首页空实例入口与切换菜单的安装项委托 [PackLaunch](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackLaunch.java)。等待首次已加载快照，按全仓库数量判空。已有实例但未选择时打开原选择菜单。开发构建额外提供测试安装入口。已验签测试实例可用 [PackAuthoring](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackAuthoring.java) 把文件同步交给发布工具，仍由启动器独占组件和订阅记录。
 - [PackInstall](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackInstall.java) 使用 PackClient.fetch 获取一次发布，复用选中仓库的 DownloadProvider、CacheRepository 和 HMCL 任务进度。DefaultGameBuilder 会在组件成功时提交快照，故交给 [PackWorkspace](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackWorkspace.java) 私有仓库，仅把实例根重定向到游戏目录下随机临时目录，保留共享库与资源路径。整个过程中使用最终实例 ID。
 - 全部 stage 任务成功后逐个复核摘要、长度和实际父目录，拒绝链接、目录连接、已有文件、动态实例 JSON/JAR 和 modpack.cfg 冲突。最后调用 saveInstalled，再将完整实例目录无覆盖移入 versions，清理本次暂存区。刷新后按 ID 选中，直接调用 Instances.launch。未改变 HMCLCore、LauncherHelper 或原 Server Provider。
 - 临时目录与 versions 必须可直接移动目录。首装没有跨进程锁或断电恢复，异常退出可能留下 versions 之外的临时目录。不自动清理其他运行留下的数据。首次交接通过 Instances.launch 注入一次性标记，跳过重复请求。

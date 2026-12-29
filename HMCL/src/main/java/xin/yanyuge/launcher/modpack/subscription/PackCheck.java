@@ -23,9 +23,20 @@ import java.util.concurrent.CancellationException;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 import static xin.yanyuge.launcher.Distribution.text;
 
-/// One launch attempt. Never use a default subscription or the abnormal-exit flag for update decisions.
+/// One launch or manual check. Never use a default subscription or the abnormal-exit flag for update decisions.
 @NotNullByDefault
 final class PackCheck {
+    /// Keep a manual review independent of launch preferences and game admission.
+    @NotNullByDefault
+    private enum Mode {
+        /// Recover pending work and continue to launch without remote checks.
+        UNCHECKED,
+        /// Check and apply before starting the game.
+        AUTOMATIC,
+        /// Review first and stop after the explicit update, without starting the game.
+        MANUAL
+    }
+
     /// The only possible continuations of a completed check.
     @NotNullByDefault
     enum Result {
@@ -35,17 +46,21 @@ final class PackCheck {
         CANCEL,
         /// Require an explicit choice to continue with the previous installation.
         ASK,
-        /// A local loader edit requires a choice before starting any installation.
+        /// A manual update or local loader edit requires consent before installation.
         CONFIRM,
         /// Recovery or admission failed. A launch would be unsafe.
-        REPAIR
+        REPAIR,
+        /// A manual check has a final message and no further action.
+        DONE,
+        /// A manual check failed. The only possible retry is a fresh check.
+        FAILED
     }
 
     /// Same repository and ID throughout, refreshed after a metadata replacement or recovery.
     private DefaultGameInstance instance;
     /// Exact signed plan presented to the player. Confirmation consumes it once.
     private @Nullable PackPlan approval;
-    /// Target to validate under the launch lease after installation.
+    /// Target of an actual installation, for the completion message or launch validation.
     private @Nullable Publication expected;
     /// Repository-specific dependencies.
     private final DefaultDependencyManager manager;
@@ -88,19 +103,24 @@ final class PackCheck {
         return Files.exists(home.resolve("active"), NOFOLLOW_LINKS) || Files.exists(home.resolve("scratch"), NOFOLLOW_LINKS);
     }
 
-    /// Preserve ordinary and other-provider launches, even in an unprovisioned build.
+    /// Preserve ordinary and other-provider actions, even in an unprovisioned build.
     boolean managed() {
-        return pending() || PackSubscriptions.recognizes(instance.getModpackConfigurationFile());
+        return pending() || PackAuthoring.interrupted(instance) || PackSubscriptions.recognizes(instance.getModpackConfigurationFile());
     }
 
     /// Recovery is independent. Continuing after an ordinary error enters admission directly.
     Task<Result> run(boolean enabled) {
-        return run(enabled, null);
+        return run(enabled ? Mode.AUTOMATIC : Mode.UNCHECKED, null);
     }
 
     /// Resume the reviewed plan without fetching a different publication behind the dialog.
     Task<Result> confirm() {
-        return run(true, Objects.requireNonNull(approval));
+        return run(Mode.AUTOMATIC, Objects.requireNonNull(approval));
+    }
+
+    /// Check the original binding once, or apply only the plan just shown to the player.
+    Task<Result> manual(boolean confirmed) {
+        return run(Mode.MANUAL, confirmed ? Objects.requireNonNull(approval) : null);
     }
 
     /// The admitted snapshot is used directly, without consulting the current UI selection.
@@ -108,13 +128,20 @@ final class PackCheck {
         return instance;
     }
 
-    /// An approved local repair is still re-planned under the instance lock.
-    private Task<Result> run(boolean enabled, @Nullable PackPlan approved) {
+    /// An approved change is still re-planned under the instance lock.
+    private Task<Result> run(Mode mode, @Nullable PackPlan approved) {
+        boolean enabled = mode != Mode.UNCHECKED;
+        boolean manual = mode == Mode.MANUAL;
         local = null;
         remote = "";
+        message = "";
         approval = null;
         expected = null;
         return Task.composeAsync(() -> {
+            if (PackAuthoring.interrupted(instance)) {
+                blocked = true;
+                throw new IOException("Unfinished publisher sync");
+            }
             boolean recovery = pending();
             blocked = recovery;
             stage = text("上次更新未能恢复", "Previous update could not be recovered");
@@ -135,15 +162,34 @@ final class PackCheck {
             var installed = new PackSubscriptions(instance, trust).load()
                     .orElseThrow(() -> new IOException("Missing subscription"));
             local = installed;
-            if (PackLoader.supported(installed.manifest().game().loader()))
+            blocked = PackAuthoring.eligible(installed);
+            boolean editing = PackAuthoring.active(instance, installed);
+            if (editing && !manual)
+                return Task.completed(null);
+            if (editing && approved != null)
+                throw new IOException("Instance is being edited");
+            blocked = false;
+            if (!editing && PackLoader.supported(installed.manifest().game().loader()))
                 instance = PackMetadata.current(instance);
-            var update = new PackUpdate(instance, trust, game::launching);
             stage = text("无法获取或验证发布清单", "Could not fetch or verify the publication");
             Publication target = approved == null ? new PackClient(trust).check(installed) : approved.target();
+            if (editing) {
+                // The publisher owns the working copy and its baseline, which may be ahead of modpack.cfg.
+                message = instance.getId() + " · " + text("组包模式", "Editing mode") + "\n"
+                        + text("团队最新版本 ", "Latest team release ") + version(target) + "\n"
+                        + text("已保留你的本地修改。请在发布工具中查看差异并同步。",
+                                "Your edits are preserved. Review changes and sync in the publisher.");
+                return Task.completed(null);
+            }
             remote = target.manifest().version();
             stage = text("无法比较本地文件和加载器", "Could not compare local files and loader");
+            var update = new PackUpdate(instance, trust, game::launching);
             PackPlan plan = approved == null ? update.plan(target) : approved;
             var component = target.manifest().game();
+            if (manual && approved == null) {
+                review(plan);
+                return Task.completed(null);
+            }
             if (approved == null && plan.needsConfirmation()) {
                 approval = plan;
                 String actual = Objects.requireNonNullElse(Objects.requireNonNull(plan.loader()).actual(),
@@ -164,40 +210,101 @@ final class PackCheck {
         }).thenRunAsync(() -> {
             if (approval != null)
                 return;
-            blocked = true;
-            stage = text("无法安全启动实例", "Could not safely start the instance");
-            try {
-                game.reserve(instance);
-            } catch (AccessDeniedException e) {
-                // Preserve launch access on read-only installations without bypassing unfinished work.
-                Path home = instance.getInstanceRoot().resolve(".hmcl/state/yanyuge-pack");
-                if (enabled || !Files.notExists(home.resolve("active"), NOFOLLOW_LINKS)
-                        || !Files.notExists(home.resolve("scratch"), NOFOLLOW_LINKS))
-                    throw e;
-            }
-            // Another launcher can finish a transaction while the failure dialog is open.
-            // Reload only the instance snapshot on unchecked launches, without fetching or repairing anything.
-            instance = PackMetadata.current(instance);
-            if (expected != null) {
-                var target = expected.manifest().game();
-                if (PackLoader.supported(target.loader()) && !PackLoader.matches(target, PackLoader.installed(instance, target)))
-                    throw new IOException("Server pack loader mismatch");
-            }
+            if (!manual)
+                admit(enabled);
+            else if (approved != null)
+                updated(approved);
         }).handleAsync((ignored, error) -> {
-            if (error == null)
-                return approval == null ? Result.LAUNCH : Result.CONFIRM;
-            game.release();
+            if (error == null) {
+                if (approval != null)
+                    return Result.CONFIRM;
+                return manual ? Result.DONE : Result.LAUNCH;
+            }
+            if (!manual)
+                game.release();
             if (error instanceof CancellationException || error instanceof InterruptedException)
                 return Result.CANCEL;
-            boolean unsafe = blocked || error instanceof PackUpdate.RecoveryException;
-            @Nullable String missing = unsafe ? null : unusable();
             String reason = reason(error);
             message = instance.getId() + (local == null ? "" : " · " + local.manifest().version())
                     + (remote.isEmpty() ? "" : " → " + remote) + "\n" + reason;
+            if (manual)
+                return Result.FAILED;
+            boolean unsafe = blocked || error instanceof PackUpdate.RecoveryException;
+            @Nullable String missing = unsafe ? null : unusable();
             if (missing != null)
                 message += "\n" + text("必需组件或文件不可用 ", "Required component or file unavailable ") + missing;
             return unsafe || missing != null ? Result.REPAIR : Result.ASK;
         });
+    }
+
+    /// Acquire the game lease only when handing a launch back to HMCL.
+    private void admit(boolean enabled) throws IOException {
+        blocked = true;
+        stage = text("无法安全启动实例", "Could not safely start the instance");
+        try {
+            game.reserve(instance);
+        } catch (AccessDeniedException e) {
+            // Preserve launch access on read-only installations without bypassing unfinished work.
+            Path home = instance.getInstanceRoot().resolve(".hmcl/state/yanyuge-pack");
+            if (enabled || PackAuthoring.interrupted(instance)
+                    || !Files.notExists(home.resolve("active"), NOFOLLOW_LINKS)
+                    || !Files.notExists(home.resolve("scratch"), NOFOLLOW_LINKS))
+                throw e;
+        }
+        // Another launcher can finish a transaction while the failure dialog is open.
+        // Reload only the instance snapshot on unchecked launches, without fetching or repairing anything.
+        instance = PackMetadata.current(instance);
+        if (expected != null) {
+            var target = expected.manifest().game();
+            if (PackLoader.supported(target.loader()) && !PackLoader.matches(target, PackLoader.installed(instance, target)))
+                throw new IOException("Server pack loader mismatch");
+        }
+    }
+
+    /// A file-only commit also changes the version badge. A busy repository cannot undo this commit.
+    private void updated(PackPlan plan) {
+        message = instance.getId() + " · " + version(plan.target()) + "\n"
+                + (plan.installed().equals(plan.target()) ? text("整合包修复完成。", "Pack repair complete.")
+                : text("整合包更新完成。", "Pack update complete."));
+        try {
+            manager.getGameRepository().refresh();
+        } catch (IllegalStateException busy) {
+            message += "\n" + text("请稍后刷新实例列表。", "Please refresh the instance list later.");
+        }
+    }
+
+    /// Display the signed sequence as well as the label, which may be reused by the publisher.
+    private static String version(Publication publication) {
+        return publication.manifest().version() + " (#" + publication.manifest().revision() + ")";
+    }
+
+    /// Present a read-only comparison. Even a same-revision repair needs the player's consent.
+    private void review(PackPlan plan) {
+        boolean same = plan.installed().equals(plan.target());
+        message = instance.getId() + " · " + version(plan.installed());
+        if (same && plan.changes().isEmpty() && !plan.changesLoader()) {
+            message += "\n" + text("整合包已是最新版本。", "The pack is up to date.");
+            return;
+        }
+        approval = plan;
+        if (same)
+            message += "\n" + text("已是最新版本，部分本地文件或组件需要修复。",
+                    "The pack is current, but local files or components need repair.");
+        else
+            message += " → " + version(plan.target());
+        if (!plan.changes().isEmpty()) {
+            long removed = plan.changes().stream().filter(change -> change.target() == null).count();
+            message += "\n" + text("新增或替换 %d 个文件，移除 %d 个文件。", "The update will add or replace %d files and remove %d.")
+                    .formatted(plan.changes().size() - removed, removed);
+        }
+        if (plan.changesLoader() || plan.needsConfirmation()) {
+            var component = plan.target().manifest().game();
+            String actual = Objects.requireNonNullElse(Objects.requireNonNull(plan.loader()).actual(),
+                    text("未安装或组件信息不一致", "Missing or inconsistent"));
+            if (plan.needsConfirmation())
+                message += "\n" + text("本地加载器与上次安装记录不一致。", "Local loader differs from the installed pack.");
+            message += "\n" + component.loader().getPatchId() + " " + actual + " → " + component.loaderVersion();
+        }
     }
 
     /// Do not offer an old launch if its signed loader pin or required files are missing.
@@ -225,7 +332,7 @@ final class PackCheck {
         }
     }
 
-    /// Sanitized instance and version context for a failed attempt.
+    /// Plain text for the latest result or decision.
     String message() {
         return message;
     }
@@ -271,6 +378,16 @@ final class PackCheck {
                 text("发布清单或签名无效。", "The publication or signature is invalid.");
             case "Pack instance running", "Pack instance busy" ->
                 text("实例正在运行或被占用。", "The instance is running or busy.");
+            case "Stale pack plan", "Pack changed during download" ->
+                text("本地文件已改变，请重新检查更新。", "Local files changed. Check for updates again.");
+            case "Instance is being edited" ->
+                text("组包模式已开启，请在发布工具中同步。", "Editing mode is active. Sync in the publisher.");
+            case "Unfinished publisher sync" ->
+                text("组包同步尚未完成。请在发布工具中完成同步或恢复备份。",
+                        "Finish the sync or restore the backup in the publisher.");
+            case "Invalid authoring marker" ->
+                text("组包记录与安装版本不符。请先备份修改，再到实例设置退出组包模式。",
+                        "The editing record is stale. Back up your changes and exit editing mode in instance settings.");
             case "Server pack component change unsupported" ->
                 text("Minecraft 版本或加载器类型不符，或此实例不支持换版。", "Incompatible Minecraft version, loader type or instance.");
             case "Server pack loader unavailable" ->

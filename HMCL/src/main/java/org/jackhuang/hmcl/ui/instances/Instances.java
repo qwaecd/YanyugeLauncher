@@ -269,8 +269,10 @@ public final class Instances {
                         .addQuestion(new PromptDialogPane.Builder.BooleanQuestion(i18n("instance.manage.duplicate.duplicate_save"), false)));
     }
 
+    /// Check a subscribed server pack in place or keep the import wizard for other modpack providers.
     public static void updateInstance(HMCLGameInstance gameInstance) {
-        Controllers.getDecorator().startWizard(new ModpackInstallWizardProvider(gameInstance.getRepository(), gameInstance.getId()));
+        xin.yanyuge.launcher.modpack.subscription.PackManualUpdate.start(gameInstance, () ->
+                Controllers.getDecorator().startWizard(new ModpackInstallWizardProvider(gameInstance.getRepository(), gameInstance.getId())));
     }
 
     /// Queues an asset check with a fresh asset index for the supplied instance.

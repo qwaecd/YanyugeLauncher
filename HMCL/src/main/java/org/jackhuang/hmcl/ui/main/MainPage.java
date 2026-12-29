@@ -261,7 +261,7 @@ public final class MainPage extends StackPane implements DecoratorPage {
                         0,
                         -menuButton.getHeight(),
                         instances,
-                        LauncherHome.installAction(menuButton, () -> packLaunch.start(true, menuButton::fire))
+                        LauncherHome.installActions(menuButton, packLaunch)
                 );
 
                 Node graphic = menuButton.getGraphic();
