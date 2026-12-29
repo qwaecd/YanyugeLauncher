@@ -20,9 +20,13 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
 /// Bundled artwork, decoded once on first use of the home page.
 @NotNullByDefault
-final class HomeArtwork {
+public final class HomeArtwork {
     /// Horizontal G2 artwork at three times its logical size.
     private static final @Nullable Image WORDMARK = load("yanyuge-horizontal.svg", 471, 108);
+    /// Official transparent G2 artwork for the charcoal home and title bar.
+    private static final @Nullable Image WHITE_WORDMARK = load("yanyuge-horizontal-white.svg", 471, 108);
+    /// Square title mark at three times the 24-pixel title slot.
+    private static final @Nullable Image WHITE_MARK = load("yanyuge-mark-white.svg", 72, 72);
     /// Empty-state illustration with integral pixels at normal display density.
     private static final @Nullable Image FOX = load("curious-fox.svg", 116, 88);
     /// The full original scene allows a centered crop for any window size.
@@ -42,11 +46,16 @@ final class HomeArtwork {
         }
     }
 
+    /// Changes only the in-window mark, keeping the native icon on light and custom themes.
+    public static ImageView titleMark(Image original) {
+        return LauncherStyle.brandView(original, WHITE_MARK);
+    }
+
     /// Use the localized name as the accessible label and visual fallback.
     static Node wordmark() {
         if (WORDMARK == null)
             return new Label(Distribution.name());
-        var view = new ImageView(WORDMARK);
+        var view = LauncherStyle.brandView(WORDMARK, WHITE_WORDMARK);
         view.setPreserveRatio(true);
         view.setFitHeight(36);
         view.setAccessibleText(Distribution.name());

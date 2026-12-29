@@ -6,6 +6,8 @@ import javafx.beans.value.ObservableValue;
 import javafx.css.PseudoClass;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
 import javafx.scene.layout.BackgroundImage;
 import org.jackhuang.hmcl.setting.BackgroundType;
 import org.jackhuang.hmcl.setting.LauncherSettings;
@@ -14,6 +16,7 @@ import org.jackhuang.hmcl.theme.BuiltinBackground;
 import org.jackhuang.hmcl.theme.LauncherBackground;
 import org.jackhuang.hmcl.theme.Themes;
 import org.jackhuang.hmcl.ui.FXUtils;
+import org.jackhuang.hmcl.util.javafx.BindingMapping;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Unmodifiable;
@@ -26,6 +29,9 @@ import java.util.List;
 public final class LauncherStyle {
     /// Applies the paper palette to the default light main window.
     private static final String LIGHT = "yanyuge-light";
+
+    /// Applies the charcoal palette to the default dark main window.
+    private static final String DARK = "yanyuge-dark";
 
     /// Resolves the home colors from HMCL when the user supplies the palette.
     private static final String THEMED = "yanyuge-themed";
@@ -52,22 +58,37 @@ public final class LauncherStyle {
             boolean customSource = overrides.contains(LauncherSettings.THEME_APPEARANCE_BACKGROUND)
                     && settings.backgroundTypeProperty().get() != BackgroundType.DEFAULT;
             boolean wallpaper = customSource || !isDefaultWallpaper(background.getValue());
-            boolean paper = !dark.get() && !wallpaper
+            boolean useBrand = !wallpaper
                     && LauncherSettings.DEFAULT_THEME_REFERENCE.equals(settings.getSelectedThemeOrDefault())
-                    && overrides.stream().allMatch(LauncherStyle::allowsPaper);
+                    && overrides.stream().allMatch(LauncherStyle::allowsBrandPalette);
 
-            String palette = paper ? LIGHT : THEMED;
-            if (!root.getStyleClass().contains(palette)) {
-                root.getStyleClass().remove(paper ? THEMED : LIGHT);
-                root.getStyleClass().add(palette);
+            String palette = useBrand ? (dark.get() ? DARK : LIGHT) : THEMED;
+            var classes = root.getStyleClass();
+            if (!classes.contains(palette)) {
+                classes.removeAll(LIGHT, DARK, THEMED);
+                classes.add(palette);
             }
             root.pseudoClassStateChanged(WALLPAPER, wallpaper);
         }, dark, settings.selectedThemeProperty(), overrides, settings.backgroundTypeProperty(), background));
     }
 
+    /// Use the warm white artwork only on the charcoal canvas. A detached view keeps its original image.
+    static ImageView brandView(Image original, @Nullable Image white) {
+        var view = new ImageView(original);
+        if (white == null) {
+            view.getStyleClass().add("yyg-fallback-mark");
+            return view;
+        }
+        view.imageProperty().bind(BindingMapping.of(view.sceneProperty()).flatMap(
+                (@Nullable Scene scene) -> scene == null ? null : BindingMapping.of(scene.getRoot().getStyleClass(),
+                        classes -> classes.contains(DARK) ? white : original),
+                () -> original));
+        return view;
+    }
+
     /// Background and opacity are checked against the rendered wallpaper. The window transparency
     /// flag added by legacy HMCL migration does not change the appearance of an opaque background.
-    private static boolean allowsPaper(String key) {
+    private static boolean allowsBrandPalette(String key) {
         return switch (key) {
             case LauncherSettings.THEME_APPEARANCE_BRIGHTNESS_MODE,
                  LauncherSettings.THEME_APPEARANCE_WINDOW_TRANSPARENT,

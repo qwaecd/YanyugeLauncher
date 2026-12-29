@@ -20,48 +20,104 @@
     -yyg-success: #455E3A;
 }
 
+/* Lift controls and the sidebar above a warm charcoal canvas. */
+.yanyuge-dark {
+    -yyg-paper: #1F1C19;
+    -yyg-ink: #F8F4EE;
+    -yyg-accent: #E43B21;
+    -yyg-secondary: #D8CFC4;
+    -yyg-muted: #BEB3A7;
+    -yyg-surface: #1F1C19;
+    -yyg-input: #2E2A26;
+    -yyg-input-border: #A69C91;
+    -yyg-option-selected: #493B32;
+    -yyg-disabled-bg: #3B3630;
+    -yyg-dialog: #272420;
+    -yyg-border: #83776B;
+    -yyg-hairline: rgba(248, 244, 238, 0.14);
+    -yyg-link: #FF9C86;
+    -yyg-action: #FF8973;
+    -yyg-danger: #FFB4A5;
+    -yyg-success: #B7D4A5;
+}
+
 /* HMCL assigns Monet colors on each node. Keep its existing control and state selectors. */
 .yanyuge-light,
-.yanyuge-light * {
+.yanyuge-light *,
+.yanyuge-dark,
+.yanyuge-dark * {
     -monet-primary: -yyg-action;
     -monet-on-primary: -yyg-surface;
     -monet-primary-container: -yyg-ink;
     -monet-on-primary-container: -yyg-surface;
-    -monet-primary-transparent-50: rgba(182, 41, 22, 0.5);
-    -monet-primary-transparent-80: rgba(182, 41, 22, 0.8);
     -monet-secondary-container: -yyg-option-selected;
     -monet-on-secondary-container: -yyg-ink;
-    -monet-secondary-container-transparent-50: rgba(244, 237, 223, 0.5);
-    -monet-secondary-container-transparent-80: rgba(244, 237, 223, 0.8);
     -monet-surface: -yyg-dialog;
     -monet-on-surface: -yyg-ink;
     -monet-surface-tint: -yyg-muted;
-    -monet-surface-transparent-50: rgba(248, 244, 238, 0.5);
-    -monet-surface-transparent-80: rgba(248, 244, 238, 0.8);
     -monet-surface-container-low: -yyg-input;
-    -monet-surface-container-low-transparent-80: rgba(255, 253, 248, 0.8);
     -monet-surface-container: -yyg-paper;
     -monet-surface-container-high: -yyg-option-selected;
     -monet-surface-container-highest: -yyg-disabled-bg;
     -monet-surface-variant: -yyg-disabled-bg;
     -monet-on-surface-variant: -yyg-secondary;
     -monet-outline: -yyg-input-border;
-    -monet-outline-variant: -yyg-border;
     -monet-error: -yyg-danger;
+}
+
+.yanyuge-light,
+.yanyuge-light * {
+    -monet-outline-variant: -yyg-border;
+    -monet-primary-transparent-50: rgba(182, 41, 22, 0.5);
+    -monet-primary-transparent-80: rgba(182, 41, 22, 0.8);
+    -monet-secondary-container-transparent-50: rgba(244, 237, 223, 0.5);
+    -monet-secondary-container-transparent-80: rgba(244, 237, 223, 0.8);
+    -monet-surface-transparent-50: rgba(248, 244, 238, 0.5);
+    -monet-surface-transparent-80: rgba(248, 244, 238, 0.8);
+    -monet-surface-container-low-transparent-80: rgba(255, 253, 248, 0.8);
+}
+
+.yanyuge-dark,
+.yanyuge-dark * {
+    -monet-primary-transparent-50: rgba(255, 137, 115, 0.5);
+    -monet-primary-transparent-80: rgba(255, 137, 115, 0.8);
+    -monet-secondary-container-transparent-50: rgba(73, 59, 50, 0.5);
+    -monet-secondary-container-transparent-80: rgba(73, 59, 50, 0.8);
+    -monet-surface-transparent-50: rgba(31, 28, 25, 0.5);
+    -monet-surface-transparent-80: rgba(31, 28, 25, 0.8);
+    -monet-surface-container-low-transparent-80: rgba(46, 42, 38, 0.8);
+    -monet-outline-variant: #504940;
+    -monet-surface-container-lowest: #191613;
+    -monet-surface-bright: #423B34;
+    -monet-error-container: #562A24;
+    -monet-on-error-container: #FFDAD2;
+    -monet-inverse-surface: -yyg-ink;
+    -monet-inverse-surface-transparent-80: rgba(248, 244, 238, 0.8);
+    -monet-inverse-on-surface: -yyg-surface;
+    -monet-inverse-primary: #A33019;
 }
 
 /* Paint the clipped frame only. The outer root also contains transparent window margins. */
 .yanyuge-light .jfx-decorator,
-.yanyuge-light .jfx-tool-bar.background {
+.yanyuge-dark .jfx-decorator,
+.yanyuge-light .jfx-tool-bar.background,
+.yanyuge-dark .jfx-tool-bar.background {
     -fx-background-color: -yyg-paper;
     -title-fill: -yyg-ink;
 }
 
-.yanyuge-light .hyperlink {
+/* Keep the black artwork legible if the white SVG cannot be decoded. */
+.yanyuge-dark .yyg-fallback-mark {
+    -fx-effect: dropshadow(gaussian, -yyg-ink, 2, 1, 0, 0);
+}
+
+.yanyuge-light .hyperlink,
+.yanyuge-dark .hyperlink {
     -fx-text-fill: -yyg-link;
 }
 
-.yanyuge-light .jfx-switch {
+.yanyuge-light .jfx-switch,
+.yanyuge-dark .jfx-switch {
     -jfx-switch-primary: -yyg-accent;
 }
 
@@ -75,15 +131,18 @@
 }
 
 /* The home sidebar keeps its original navigation items and density. */
-.yanyuge-light RootPage > .gray-background {
+.yanyuge-light RootPage > .gray-background,
+.yanyuge-dark RootPage > .gray-background {
     -fx-background-color: -yyg-hairline, -yyg-dialog;
     -fx-background-insets: 0, 0 1 0 0;
 }
 
-.yanyuge-light RootPage .class-title Text {
+.yanyuge-light RootPage .class-title Text,
+.yanyuge-dark .class-title Text {
     -fx-fill: -yyg-muted;
 }
 
-.yanyuge-light RootPage .class-title > VBox {
+.yanyuge-light RootPage .class-title > VBox,
+.yanyuge-dark .class-title > VBox {
     -fx-border-color: -yyg-hairline;
 }

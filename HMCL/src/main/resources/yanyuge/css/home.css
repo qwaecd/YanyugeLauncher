@@ -18,6 +18,16 @@
     -fx-background-color: -yyg-paper;
 }
 
+/* Soften the bundled lake's highlights without applying an effect to player artwork. */
+.yanyuge-dark .yyg-home .yyg-landscape {
+    -fx-opacity: 0.86;
+}
+
+/* A single light pixel keeps the fox's dark outline and question mark legible. */
+.yanyuge-dark .yyg-home .yyg-actions > ImageView {
+    -fx-effect: dropshadow(gaussian, -yyg-ink, 1, 1, 0, 0);
+}
+
 /* Let HMCL render the chosen wallpaper and opacity once, behind the unchanged home. */
 .yanyuge-themed:yyg-wallpaper .yyg-home {
     -fx-background-color: null;
@@ -41,6 +51,10 @@
 
 .yyg-home .yyg-wordmark .label {
     -fx-text-fill: #1F1C19;
+}
+
+.yanyuge-dark .yyg-home .yyg-wordmark .label {
+    -fx-text-fill: -yyg-ink;
 }
 
 .yyg-home .yyg-actions,

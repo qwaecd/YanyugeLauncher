@@ -5,6 +5,7 @@ import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Unmodifiable;
+import xin.yanyuge.launcher.ui.HomeArtwork;
 
 import java.util.List;
 import java.util.Objects;
@@ -37,7 +38,7 @@ public final class LauncherIcon {
 
     /// Creates a separate view for the custom title bar at its original logical size.
     public static ImageView titleView() {
-        ImageView view = new ImageView(icon(48));
+        ImageView view = HomeArtwork.titleMark(icon(48));
         view.setFitWidth(24);
         view.setFitHeight(24);
         view.setPreserveRatio(true);

@@ -5,12 +5,14 @@
 应用图标的[原始 SVG](../HMCL/src/main/resources/yanyuge/yanyuge-mark.svg)复制自 `yanyuge-web/public/brand/black/yanyuge-mark.svg`。
 [图标工具](tools/windows-branding/README.md)在打包前替换 Windows 外壳图标。源文件未注明单独许可，对外分发前按[合规清单](../docs/yanyuge/licensing.md)核对授权。
 
-首页使用同一官网仓库的三个本地资源，随包放在 [yanyuge](../HMCL/src/main/resources/yanyuge/) 下，无需访问官网。
+首页和标题栏使用同一官网仓库的本地资源，随包放在 [yanyuge](../HMCL/src/main/resources/yanyuge/) 下，无需访问官网。
 原文件未标注单独的分发许可，发行前一并核对。
 
 | 启动器资源 | 官网来源 | 处理 |
 | --- | --- | --- |
 | `yanyuge-horizontal.svg` | `public/brand/black/yanyuge-horizontal.svg` | 为兼容 JavaFX SVG 解码器，显式写出位移的第二个参数 0，并在路径上声明原有的奇偶填充规则。标题中的非 ASCII 字符使用 XML 数字字符引用，避免 fxsvgimage 按系统默认编码转码时破坏 UTF-8。保留原图形、配色与比例 |
+| `yanyuge-horizontal-white.svg` | `public/brand/white/yanyuge-horizontal.svg` | 默认深色首页的透明底暖白横标，兼容处理同上 |
+| `yanyuge-mark-white.svg` | `public/brand/white/yanyuge-mark.svg` | 默认深色标题栏的透明底暖白徽标，显式声明奇偶填充规则并转义标题。系统窗口和 EXE 图标不变 |
 | `lake.webp` | `public/scenery/8.webp` | 原文件，展示时按窗口大小居中裁切 |
 | `curious-fox.svg` | `src/ui/EmptyState.tsx` 中的 `CuriousFox` | 从 JSX 提取 SVG，使用官网朱砂红替代 CSS 变量，保留原路径 |
 
@@ -23,8 +25,8 @@
 .\gradlew.bat :HMCL:makeExecutables
 ```
 
-在 `HMCL/build/libs` 查找 JAR、EXE、SH 及校验文件。默认版本为 `0.3.1-dev.<短提交>`，
-CI 使用 `0.3.1-ci.<短提交>`。工作区改动不会改变提交号。两者都不签名，不自动升级。
+在 `HMCL/build/libs` 查找 JAR、EXE、SH 及校验文件。默认版本为 `0.3.2-dev.<短提交>`，
+CI 使用 `0.3.2-ci.<短提交>`。工作区改动不会改变提交号。两者都不签名，不自动升级。
 保留上游微软、离线、外置账号入口。微软登录需自有 `MICROSOFT_AUTH_ID`。
 该 ID 与 `CURSEFORGE_API_KEY` 会打包到客户端，使用前确认分发权限。
 

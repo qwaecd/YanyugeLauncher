@@ -153,9 +153,11 @@ class LauncherHomeTest {
             settings.backgroundTypeProperty().set(BackgroundType.DEFAULT);
             assertNotEquals(Color.MAGENTA, scene.snapshot(null).getPixelReader().getColor(280, 205));
 
+            background.set(new LauncherBackground(fallback.background(), 0.6));
+            assertEquals(Color.MAGENTA, scene.snapshot(null).getPixelReader().getColor(280, 205));
+            assertEquals(bounds, launch.localToScene(launch.getBoundsInLocal()));
             dark.set(false);
             settings.getThemeAppearanceOverrides().add(LauncherSettings.THEME_APPEARANCE_COLOR);
-            background.set(new LauncherBackground(fallback.background(), 0.6));
             assertEquals(Color.MAGENTA, scene.snapshot(null).getPixelReader().getColor(280, 205));
             assertEquals(bounds, launch.localToScene(launch.getBoundsInLocal()));
             assertEquals("Minecraft", ((Label) page.lookup(".yyg-detail")).getText());
@@ -194,6 +196,8 @@ class LauncherHomeTest {
             var status = new SimpleObjectProperty<>(LauncherHome.describe(new HomeInstances(true, 0, 0), null));
             new LauncherHome(actions, launch, menu).bind(page, status, announcement, update);
             var primary = assertInstanceOf(BrandButton.class, launch.getParent());
+            var wordmark = (StackPane) page.lookup(".yyg-wordmark");
+            var artwork = assertInstanceOf(ImageView.class, wordmark.getChildren().get(0));
 
             for (int cycle = 0; cycle < 2; cycle++) {
                 announcement.setPrefHeight(cycle == 0 ? 180 : 500);
@@ -201,6 +205,7 @@ class LauncherHomeTest {
                 dark.set(false);
                 root.applyCss();
                 root.layout();
+                assertSame(mark, artwork.getImage());
                 assertFalse(menu.isVisible());
                 assertEquals(status.get().action(), launch.getText());
                 assertTrue(menu.getWidth() > 0, "Right-click popup needs a laid out anchor");
@@ -230,7 +235,17 @@ class LauncherHomeTest {
                 @Nullable Background face = primary.getBackground();
                 assertNotNull(face);
                 assertFalse(face.getFills().isEmpty());
-                assertNotEquals(face.getFills().get(0).getFill(), launch.getTextFill());
+                var ivory = assertInstanceOf(Color.class, face.getFills().get(0).getFill());
+                var charcoal = assertInstanceOf(Color.class, launch.getTextFill());
+                assertTrue(ivory.getBrightness() > 0.85 && charcoal.getBrightness() < 0.25);
+                @Nullable Background plate = wordmark.getBackground();
+                assertTrue(plate == null || plate.isEmpty());
+                var white = artwork.getImage();
+                assertNotSame(mark, white);
+                assertEquals(mark.getWidth(), white.getWidth());
+                assertEquals(mark.getHeight(), white.getHeight());
+                int height = (int) white.getHeight();
+                assertTrue(white.getPixelReader().getColor(height / 8, height / 2).getBrightness() > 0.9);
                 assertEquals(name, ((Label) page.lookup(".yyg-detail")).getText());
                 assertEquals(status.get().action(), launch.getText());
                 assertTrue(menu.isVisible());

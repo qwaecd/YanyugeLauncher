@@ -45,12 +45,14 @@
     -fx-font-size: 14px;
 }
 
-.yanyuge-light .yanyuge-pack-settings .jfx-text-field:pack-invalid {
+.yanyuge-light .yanyuge-pack-settings .jfx-text-field:pack-invalid,
+.yanyuge-dark .yanyuge-pack-settings .jfx-text-field:pack-invalid {
     -jfx-focus-color: -yyg-danger;
     -jfx-unfocus-color: -yyg-danger;
 }
 
-.yanyuge-light .yanyuge-pack-settings #pack-result:pack-invalid {
+.yanyuge-light .yanyuge-pack-settings #pack-result:pack-invalid,
+.yanyuge-dark .yanyuge-pack-settings #pack-result:pack-invalid {
     -fx-text-fill: -yyg-danger;
 }
 
