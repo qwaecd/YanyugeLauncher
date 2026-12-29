@@ -140,7 +140,7 @@ record PackJournal(UUID id, Content original, @Unmodifiable List<Item> items, @N
 
     /// Treat paths and digests in the local journal as untrusted until checked against both signatures.
     private void validate(DefaultGameInstance instance, Installed current, Installed candidate) throws IOException {
-        current.publication().checkSuccessor(candidate.publication());
+        PackTrust.checkSuccessor(current.publication(), candidate.publication());
         if (!id.equals(candidate.transaction()))
             throw new IOException("Pack transaction mismatch");
         var installed = current.publication().manifest();

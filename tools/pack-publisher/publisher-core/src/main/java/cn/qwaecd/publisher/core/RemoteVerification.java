@@ -1,5 +1,9 @@
 package cn.qwaecd.publisher.core;
 
+import cn.qwaecd.publisher.core.snapshot.ManifestDiff;
+import cn.qwaecd.publisher.core.snapshot.ManifestV1;
+import cn.qwaecd.publisher.core.snapshot.SignedManifest;
+
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Unmodifiable;
@@ -34,7 +38,7 @@ import static cn.qwaecd.publisher.core.RemoteFailure.*;
 
 /// 匿名 GET 禁止重定向。只有项目同步可以将核对过的来源写入独占暂存文件。
 @NotNullByDefault
-final class RemoteVerification implements AutoCloseable {
+public final class RemoteVerification implements AutoCloseable {
     /// 不共享平台客户端、认证或 Cookie。
     private final HttpClient client;
     /// 当前命令的连接及读取预算。
@@ -43,7 +47,7 @@ final class RemoteVerification implements AutoCloseable {
     private final ScheduledExecutorService timeouts = Executors.newSingleThreadScheduledExecutor();
 
     /// 显式代理只绑定当前客户端。
-    RemoteVerification(RemoteOptions options) {
+    public RemoteVerification(RemoteOptions options) {
         this.options = options;
         var builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(options.connectSeconds()))
                 .followRedirects(HttpClient.Redirect.NEVER);
@@ -53,7 +57,7 @@ final class RemoteVerification implements AutoCloseable {
     }
 
     /// 发布仅复验自托管内容，独立校验还包括外部平台。
-    static int check(String url, SignedManifest manifest, boolean hostedOnly, RemoteOptions options)
+    public static int check(String url, SignedManifest manifest, boolean hostedOnly, RemoteOptions options)
             throws IOException, InterruptedException, GeneralSecurityException {
         var remote = new RemoteVerification(options);
         try {
@@ -63,7 +67,7 @@ final class RemoteVerification implements AutoCloseable {
             var checked = new HashSet<String>();
             for (var item : manifest.json().getAsJsonArray("files")) {
                 var file = item.getAsJsonObject();
-                if (hostedOnly && !SnapshotChecks.local(file))
+                if (hostedOnly && !ManifestDiff.local(file))
                     continue;
                 String hash = file.get("sha256").getAsString();
                 for (var link : file.getAsJsonArray("sources")) {
@@ -79,7 +83,7 @@ final class RemoteVerification implements AutoCloseable {
     }
 
     /// 状态查询可以独立验证与本地不同的线上版本。
-    static SignedManifest metadata(String url, List<PublicKey> keys, RemoteOptions options)
+    public static SignedManifest metadata(String url, List<PublicKey> keys, RemoteOptions options)
             throws IOException, InterruptedException, GeneralSecurityException {
         var remote = new RemoteVerification(options);
         try {
@@ -173,12 +177,12 @@ final class RemoteVerification implements AutoCloseable {
     }
 
     /// 同步自托管对象直接读取选中的存储，平台文件只使用签名清单中的精确 HTTPS 来源。
-    void download(StorageBackend backend, com.google.gson.JsonObject file, Path output)
+    public void download(StorageBackend backend, com.google.gson.JsonObject file, Path output)
             throws IOException, InterruptedException, GeneralSecurityException {
         String path = file.get("path").getAsString();
         String hash = file.get("sha256").getAsString();
         long size = file.get("size").getAsLong();
-        if (SnapshotChecks.local(file)) {
+        if (ManifestDiff.local(file)) {
             try (var stream = content(backend, path, hash);
                  var out = Files.newOutputStream(output, StandardOpenOption.CREATE_NEW)) {
                 transfer(path, size, hash, stream, out);
@@ -203,7 +207,7 @@ final class RemoteVerification implements AutoCloseable {
     }
 
     /// 自托管对象缺失时用已验签的相对路径定位，底层存储位置和异常不会传给用户。
-    static InputStream content(StorageBackend backend, String path, String hash) throws IOException {
+    public static InputStream content(StorageBackend backend, String path, String hash) throws IOException {
         try {
             return backend.read(ManifestV1.object(hash));
         } catch (java.nio.file.NoSuchFileException e) {

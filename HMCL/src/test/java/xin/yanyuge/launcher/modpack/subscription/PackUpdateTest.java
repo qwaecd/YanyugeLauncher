@@ -17,7 +17,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import xin.yanyuge.launcher.modpack.subscription.PackModAccess.Action;
-import xin.yanyuge.launcher.modpack.subscription.PackTrust.Publication;
+import xin.yanyuge.launcher.modpack.publication.PackPublication;
 
 import java.io.IOException;
 import java.net.URI;
@@ -79,10 +79,10 @@ class PackUpdateTest {
     private final PackSubscriptions store;
 
     /// P4 publication without extra state.
-    private final Publication old;
+    private final PackPublication old;
 
     /// Higher revision replacing, adding and removing files.
-    private final Publication next;
+    private final PackPublication next;
 
     /// A new real repository and temporary cache for each scenario.
     PackUpdateTest(@TempDir Path base) throws Exception {
@@ -117,12 +117,12 @@ class PackUpdateTest {
     }
 
     /// Sign exactly the publication bytes used by recovery.
-    private Publication release(int revision, String @Unmodifiable ... files) throws Exception {
+    private PackPublication release(int revision, String @Unmodifiable ... files) throws Exception {
         return pinned(revision, "47", files);
     }
 
     /// Sign the component and payload as one snapshot with an independent revision.
-    private Publication pinned(int revision, String version, String @Unmodifiable ... files) throws Exception {
+    private PackPublication pinned(int revision, String version, String @Unmodifiable ... files) throws Exception {
         URI directory = URI.create("https://example.invalid/main/");
         byte @Unmodifiable [] bytes = """
                 {"schemaVersion":1,"id":"fixture","name":"Pack","version":"v%d","revision":%d,
@@ -141,7 +141,7 @@ class PackUpdateTest {
     }
 
     /// Supply the new patch while retaining the cache containing the file delta.
-    private DefaultDependencyManager components(Publication target) {
+    private DefaultDependencyManager components(PackPublication target) {
         var provider = PackLoaderTest.manager(instance, target.manifest().game()).getDownloadProvider();
         return new DefaultDependencyManager(instance.getRepository(), provider, manager.getCacheRepository());
     }
@@ -215,7 +215,7 @@ class PackUpdateTest {
     }
 
     /// Crash at a named boundary, then return control without running normal rollback.
-    private void crash(String boundary, Publication target) {
+    private void crash(String boundary, PackPublication target) {
         var update = new PackUpdate(instance, trust, () -> false, (step, index) -> {
             if ((step + index).equals(boundary))
                 throw new InterruptedUpdate();
@@ -353,12 +353,25 @@ class PackUpdateTest {
     void staleOrForgedPlan() throws Exception {
         var update = service();
         var plan = update.plan(next);
-        var forged = new PackPlan(old, next, List.of(new PackPlan.Change("unrelated", null, null, null, false)), plan.next(), plan.loader());
+        var forged = new PackPlan(old, next, List.of(new PackPlan.Change("unrelated", null, null, null, false)), plan.next(), plan.loader(),
+                plan.previous(), plan.transaction());
         assertThrows(IOException.class, () -> update.apply(manager, forged).run());
         Files.writeString(root.resolve("edited"), "later");
         assertThrows(IOException.class, () -> update.apply(manager, plan).run());
         assertEquals("later", Files.readString(root.resolve("edited")));
         assertEquals(old, store.load().orElseThrow());
+        clean();
+    }
+
+    /// A re-commit can invalidate consent without changing a single file or the signed revision.
+    @Test
+    void replacedSubscriptionInvalidatesReview() throws Exception {
+        var update = service();
+        var reviewed = update.plan(next);
+        store.saveInstalled(old, java.util.UUID.randomUUID(), reviewed.previous());
+        assertThrows(IOException.class, () -> update.apply(manager, reviewed).run());
+        assertEquals(old, store.load().orElseThrow());
+        assertEquals("player", Files.readString(root.resolve("edited")));
         clean();
     }
 

@@ -1,8 +1,15 @@
 # 测试与验收矩阵
 
+## 命令、会话与文件边界
+
+- `VersionTest.readOnlyModesNeverWrite` 用记录写入次数的本地后端核对验证、差异、状态、预演及拒绝确认，不产生上传、发布事务或历史。随后执行正式发布并断言确有写入。`VersionTest.transaction` 覆盖续传和元数据提交次序。
+- `LocalPublicationTest.signatureEnvironmentIsScanOnly` 记录签名路径变量查询，核对未注册动作、只读命令及预演。`ScanCliTest` 覆盖工作锁与日志轮转。`ConfigurationCliTest`、`NetworkCliTest` 和 `CosConfigurationTest` 分别覆盖配置、网络参数及连接脱敏。
+- `WebServerTest.confirmationAndRecovery` 检查只读操作、切换目标、锁冲突及远端变化后的确认失效。`ProjectSyncTest` 和 `PackScannerTest` 覆盖缺失目录、敏感路径、设置变更和冲突编号。
+- `HandoffMaterialTest` 验证公钥不匹配时不交付私钥，正确交接后可在接收端签名。`HandoffCliTest` 检查交接包导入导出，`PublisherTest` 保留编码和独立 JAR 验收。`CosIntegrationTest` 保留 `cos` 标签，仅在单独启用时执行。
+
 ## 测试实例协作组包
 
-- `PublisherTest.authoring*` 覆盖测试签名和目录、目标切换、初次采用、继承新安装、游戏进程和文件锁、中断恢复，以及从实例直接构建。
+- `AuthoringCliTest.authoring*` 覆盖测试签名和目录、目标切换、初次采用、继承新安装、游戏进程和文件锁、中断恢复，以及从实例直接构建。
 - `WebServerTest.webAuthoringInstance` 用临时项目验证识别、拒绝页面传入路径、确认、同版采用、失效绑定和解绑。`PublisherInteropTest` 使用启动器写入的真实订阅和标记执行独立 JAR 的绑定、同步和打包。
 - 本机无头浏览器用合成站点检查桌面和窄屏布局，覆盖实例选择、配置冲突、撤销、重新同步、签名、预演和发布。原生目录窗口、实际游戏启动与真实测试站点仍需人工验证。
 

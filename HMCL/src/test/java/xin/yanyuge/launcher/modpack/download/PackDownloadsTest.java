@@ -20,7 +20,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import xin.yanyuge.launcher.modpack.manifest.PackManifest;
-import xin.yanyuge.launcher.modpack.subscription.PackTrust.Publication;
+import xin.yanyuge.launcher.modpack.publication.PackPublication;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -138,7 +138,7 @@ class PackDownloadsTest {
     private PackDownloads downloads(Entry entry) {
         var pack = new PackManifest(1, "pack", "Test", "v1", 1, null, null,
                 new Game("1.20.1", GameComponentType.FORGE, "47"), List.of(entry));
-        return new PackDownloads(new Provider(), cache, new Publication(base, "", "", pack),
+        return new PackDownloads(new Provider(), cache, new PackPublication(base, "", "", pack),
                 (provider, source, file) -> {
                     if (source instanceof Modrinth mod) {
                         calls.add("modrinth:" + mod.versionId());
@@ -212,6 +212,19 @@ class PackDownloadsTest {
         stage(entry(new CurseForge(1, 2, null),
                 new Modrinth("p", "exact", URI.create("https://cdn.example/missing"))), null);
         assertEquals(List.of("/missing", "modrinth:exact", "/ok"), calls);
+    }
+
+    /// A failed exact lookup and a failed transfer never expose the provider's address.
+    @Test
+    void categorizedFailures() {
+        var offline = entry(new Modrinth("p", "unavailable", null));
+        var unavailable = assertThrows(DownloadFailure.class, () -> stage(offline, null));
+        assertEquals(DownloadFailure.Kind.PLATFORM, unavailable.kind());
+        var bad = entry(new Modrinth("p", "unavailable", URI.create("https://cdn.example/bad")));
+        var mismatch = assertThrows(DownloadFailure.class, () -> stage(bad, null));
+        assertEquals(DownloadFailure.Kind.CHECKSUM, mismatch.kind());
+        assertEquals("mods/test.jar", mismatch.path);
+        assertFalse(mismatch.toString().contains("cdn.example"));
     }
 
     /// A bad digest cannot prevent fallback to another declared platform.

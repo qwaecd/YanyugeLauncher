@@ -13,7 +13,7 @@ import xin.yanyuge.launcher.modpack.manifest.PackManifest.Policy;
 import xin.yanyuge.launcher.modpack.subscription.PackPlan.Change;
 import xin.yanyuge.launcher.modpack.subscription.PackPlan.Content;
 import xin.yanyuge.launcher.modpack.subscription.PackPlan.State;
-import xin.yanyuge.launcher.modpack.subscription.PackTrust.Publication;
+import xin.yanyuge.launcher.modpack.publication.PackPublication;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -48,21 +48,20 @@ public final class PackPlanner {
         initialized.addAll(previous.initialized());
     }
 
-    /// Load the actual binding and reverify the supplied publication before reading payloads.
-    /// Throws on unsafe paths, conflicts or incompatible publications without returning a partial plan.
-    public static PackPlan plan(DefaultGameInstance instance, PackTrust trust, Publication candidate,
-                                State previous) throws IOException {
+    /// Compare a single verified subscription generation with the independently reverified candidate.
+    static PackPlan plan(DefaultGameInstance instance, PackTrust trust, PackPublication candidate,
+                         PackSubscriptions.Installed record) throws IOException {
         Path directory = checkedRoot(instance);
-        Publication installed = new PackSubscriptions(instance, trust).load()
-                .orElseThrow(() -> new IOException("Missing server pack subscription"));
-        Publication target = trust.reverify(candidate);
-        installed.checkSuccessor(target);
+        var installed = record.publication();
+        State previous = record.state();
+        PackPublication target = trust.reverify(candidate);
+        PackTrust.checkSuccessor(installed, target);
         var planner = new PackPlanner(directory, previous);
         for (String path : checkedPaths(instance, installed.manifest(), target.manifest()))
             planner.inspectFile(path);
         planner.indexInstalled(installed.manifest(), previous);
         var game = installed.manifest().game();
-        return planner.compare(installed, target, PackLoader.supported(game.loader())
+        return planner.compare(record, target, PackLoader.supported(game.loader())
                 ? PackMetadata.inspect(instance, game) : null);
     }
 
@@ -166,7 +165,8 @@ public final class PackPlanner {
     }
 
     /// Determine physical destinations first so an enabled/disabled transition can reuse the old bytes.
-    private PackPlan compare(Publication installed, Publication target, PackPlan.@Nullable Loader loader) throws IOException {
+    private PackPlan compare(PackSubscriptions.Installed record, PackPublication target, PackPlan.@Nullable Loader loader) throws IOException {
+        var installed = record.publication();
         var changes = new ArrayList<Change>();
         var nextDisabled = new HashSet<String>();
         var reusable = new HashMap<Content, String>();
@@ -216,11 +216,11 @@ public final class PackPlanner {
             if (!modified || old.policy() == Policy.MANAGED)
                 changes.add(new Change(path, actual, null, null, modified));
         }
-        return new PackPlan(installed, target, changes, new State(initialized, nextDisabled), loader);
+        return new PackPlan(installed, target, changes, new State(initialized, nextDisabled), loader, record.state(), record.transaction());
     }
 
     /// Only the signed relative path may reach the conflict dialog.
     private static IOException conflict(String path) {
-        return new IOException("Server pack path conflict: " + path);
+        return new PackFailure(path);
     }
 }

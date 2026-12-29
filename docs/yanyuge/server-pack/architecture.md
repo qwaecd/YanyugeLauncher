@@ -6,7 +6,7 @@
 
 实例列表和实例详情共用 [Instances.updateInstance](../../../HMCL/src/main/java/org/jackhuang/hmcl/ui/instances/Instances.java)。[PackManualUpdate](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackManualUpdate.java) 固定所点实例及其仓库，在工作线程识别订阅。只有其他整合包进入原向导。正式构建使用内置整合包公钥，开发构建的测试公钥仍受批准目录约束。
 
-手动检查复用 PackCheck 的恢复、验签和差异规划。确认后仅向 PackUpdate 提交刚才展示的计划，由它在锁内重新比较并检查游戏占用。此流程不申请游戏启动锁，不进入 LauncherHelper。组包模式下不按玩家规则比较工作目录，详见[手动检查更新](update.md#手动检查更新)。
+启动和手动检查共用 `PackInspection` 的恢复、验签和差异规划。`PackCheck` 衔接检查结果，`PackReview` 生成手动确认与完成提示，`PackAdmission` 只处理启动许可和失败后能否继续。确认后仅向 PackUpdate 提交刚才展示的计划，由它在锁内重新比较并检查游戏占用。此流程不申请游戏启动锁，不进入 LauncherHelper。组包模式下不按玩家规则比较工作目录，详见[手动检查更新](update.md#手动检查更新)。
 
 ## 首装和更新检查的取消
 
@@ -20,13 +20,17 @@ ModListPage 负责展示标签、过滤待操作项、提示跳过原因，原�
 
 ## P10 加载器接入
 
-在 [PackCheck](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackCheck.java) 校验订阅后比较本地实例。组件安装使用 HMCL 公开的 `installComponentRemoteAsync` 和 `checkComponentCompletionAsync`，实例 JSON 与受管文件共用 [PackUpdate](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackUpdate.java) 的日志和提交点，详见[恢复顺序](update.md#p10-加载器换版)。普通组件向导会在自己的事务中提前提交实例 JSON，故不直接调用其 `updateInstanceAsync`。
+在 [PackInspection](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackInspection.java) 校验订阅后比较本地实例。组件安装使用 HMCL 公开的 `installComponentRemoteAsync` 和 `checkComponentCompletionAsync`，实例 JSON 与受管文件共用 [PackUpdate](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackUpdate.java) 的日志和提交点，详见[恢复顺序](update.md#p10-加载器换版)。普通组件向导会在自己的事务中提前提交实例 JSON，故不直接调用其 `updateInstanceAsync`。
 
 HMCL 仓库保留不可变实例快照。更换或恢复 JSON 后需要刷新仓库并按原 ID 取回实例。PackStartup 交回最新对象，LauncherHelper 在解析启动清单前更新该对象和继承设置。保留原账号、进程锁和一次性启动参数。手动组件管理页与向导均在写入前独立检查订阅状态。
 
 ## P7 启动接入
 
-[LauncherHelper](../../../HMCL/src/main/java/org/jackhuang/hmcl/game/LauncherHelper.java) 保留实例、账号和启动选项。真实启动在打开原启动进度窗前进入 [PackStartup](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackStartup.java)，导出脚本沿用原流程。普通实例和其他 Provider 不参与专属更新。只有能识别的订阅记录或待恢复目录进入专属流程。若配置已完全丢失且无事务痕迹，不猜测绑定。
+[LauncherHelper](../../../HMCL/src/main/java/org/jackhuang/hmcl/game/LauncherHelper.java) 保留实例、账号和启动选项。真实启动在打开原启动进度窗前进入 [PackStartup](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackStartup.java)，导出脚本沿用原流程。普通实例和其他 Provider 不参与专属更新。只有识别到订阅记录或未完成的事务标记时才进入专属流程。若配置已完全丢失且无事务痕迹，不猜测绑定。
+
+[PackMarkers](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackMarkers.java) 只探测磁盘标记。启动快速路径、完整检查和实例权限都区分启动器更新和开发版组包同步。即使缺少订阅文件，启动也不能跳过待恢复的事务。
+
+`modpack.publication` 提供可信发布快照 `PackPublication` 和复验接口 `PublicationVerifier`。订阅层的 `PackTrust` 选择工作区信任范围，下载层在每批下载前通过接口复验。下载失败只传递稳定的类别和签名相对路径，`PackMessages` 据此生成双语提示。
 
 FX 线程读取继承设置、显示任务和纯文本弹窗。工作线程识别配置、执行 [PackCheck](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackCheck.java) 并取得实例锁。成功或明确继续后直接进入 launchPrepared，不再调用 launch。创建游戏进程及启动任务停止时通知 [PackGame](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackGame.java)。见[锁与恢复顺序](update.md)。
 

@@ -5,7 +5,7 @@ import com.google.gson.JsonObject;
 import org.jackhuang.hmcl.game.DefaultGameInstance;
 import org.jetbrains.annotations.NotNullByDefault;
 import xin.yanyuge.launcher.Distribution;
-import xin.yanyuge.launcher.modpack.subscription.PackTrust.Publication;
+import xin.yanyuge.launcher.modpack.publication.PackPublication;
 
 import java.io.IOException;
 import java.net.URI;
@@ -31,7 +31,7 @@ final class PackAuthoring {
     }
 
     /// Only a workspace-approved test key can grant editing access.
-    static boolean eligible(Publication installed) {
+    static boolean eligible(PackPublication installed) {
         return enabledFor(installed.directory(), installed.testKey() != null);
     }
 
@@ -40,14 +40,8 @@ final class PackAuthoring {
         return Distribution.DEVELOPMENT && scoped && !PackSettings.MAIN.equals(directory);
     }
 
-    /// An interrupted publisher operation also blocks admission if the subscription file is missing.
-    static boolean interrupted(DefaultGameInstance instance) {
-        return Distribution.DEVELOPMENT && Files.exists(instance.getInstanceRoot()
-                .resolve(".hmcl/state/yanyuge-pack/publisher.pending"), NOFOLLOW_LINKS);
-    }
-
     /// Reconstruct the marker from independently verified bytes. A stale marker must not trigger a player update.
-    static boolean active(DefaultGameInstance instance, Publication installed) throws IOException {
+    static boolean active(DefaultGameInstance instance, PackPublication installed) throws IOException {
         if (!eligible(installed))
             return false;
         Path marker = PackStorage.resolve(PackPlanner.checkedRoot(instance), MARKER, false);
@@ -55,12 +49,12 @@ final class PackAuthoring {
             return false;
         String expected = descriptor(installed);
         if (Files.size(marker) != expected.getBytes(UTF_8).length || !expected.equals(Files.readString(marker)))
-            throw new IOException("Invalid authoring marker");
+            throw new PackFailure(PackFailure.Kind.MARKER, "Invalid authoring marker");
         return true;
     }
 
     /// Pin the signed installation, including its exact directory, while the publisher tracks subsequent edits.
-    private static String descriptor(Publication installed) throws IOException {
+    private static String descriptor(PackPublication installed) throws IOException {
         var data = new JsonObject();
         data.addProperty("format", 1);
         data.addProperty("directory", installed.directory().toString());
@@ -79,7 +73,7 @@ final class PackAuthoring {
     /// Never start a game or relinquish the working copy in the middle of a publisher transaction.
     static void checkSync(PackStorage storage) throws IOException {
         if (Distribution.DEVELOPMENT && !Files.notExists(storage.metadata("publisher.pending", false), NOFOLLOW_LINKS))
-            throw new IOException("Unfinished publisher sync");
+            throw new PackFailure(PackFailure.Kind.SYNC, "Unfinished publisher sync");
     }
 
     /// Verify again under the same OS lock that protects updates, launch admission and publisher writes.
@@ -90,7 +84,7 @@ final class PackAuthoring {
             PackGame.checkIdle(storage);
             checkSync(storage);
             var installed = new PackSubscriptions(instance, trust).load().orElseThrow(IOException::new);
-            if (!eligible(installed) || PackCheck.pending(instance))
+            if (!eligible(installed) || PackMarkers.inspect(instance).update())
                 throw new IOException("Cannot change authoring mode");
             Path marker = storage.metadata("authoring.json", false);
             if (!enabled) {

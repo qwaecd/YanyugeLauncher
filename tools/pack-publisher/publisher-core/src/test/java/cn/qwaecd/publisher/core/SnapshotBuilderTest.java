@@ -1,5 +1,13 @@
 package cn.qwaecd.publisher.core;
 
+import cn.qwaecd.publisher.core.scan.PackScanner;
+import cn.qwaecd.publisher.core.scan.ScanRequest;
+import cn.qwaecd.publisher.core.snapshot.BuildRequest;
+import cn.qwaecd.publisher.core.snapshot.ManifestV1;
+import cn.qwaecd.publisher.core.snapshot.SnapshotVerifier;
+
+import cn.qwaecd.publisher.core.snapshot.PackKeys;
+
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Unmodifiable;
 
@@ -62,15 +70,15 @@ class SnapshotBuilderTest {
         Path dir = request.output();
         var key = PackKeys.trusted(request.trustedKeys().get(0));
         var wrong = KeyPairGenerator.getInstance("Ed25519").generateKeyPair().getPublic();
-        assertThrows(GeneralSecurityException.class, () -> SnapshotBuilder.verify(dir, List.of(wrong), URL, null));
-        SnapshotBuilder.verify(dir, List.of(wrong, key), URL, null);
+        assertThrows(GeneralSecurityException.class, () -> SnapshotVerifier.verify(dir, List.of(wrong), URL, null));
+        SnapshotVerifier.verify(dir, List.of(wrong, key), URL, null);
         Path object = dir.resolve(ManifestV1.object(Objects.requireNonNull(request.scan().files().get(0).sha256())));
         Files.writeString(object, "xyz");
-        assertThrows(SignatureException.class, () -> SnapshotBuilder.verify(dir, List.of(key), URL, null));
+        assertThrows(SignatureException.class, () -> SnapshotVerifier.verify(dir, List.of(key), URL, null));
         Files.delete(object);
-        assertThrows(IOException.class, () -> SnapshotBuilder.verify(dir, List.of(key), URL, null));
+        assertThrows(IOException.class, () -> SnapshotVerifier.verify(dir, List.of(key), URL, null));
         Files.write(dir.resolve("manifest.json"), new byte[ManifestV1.LIMIT + 1]);
-        assertThrows(SignatureException.class, () -> SnapshotBuilder.verify(dir, List.of(key), URL, null));
+        assertThrows(SignatureException.class, () -> SnapshotVerifier.verify(dir, List.of(key), URL, null));
     }
 
     /// 复制失败、未知文件和错误密钥均不得覆盖现有候选。

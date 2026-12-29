@@ -38,7 +38,7 @@ public record RemoteFailure(String path, String reason, String message) {
         public final RemoteFailure failure;
 
         /// 只接收已验签路径和本地生成的比较结果。
-        Mismatch(String path, String reason, String detail) {
+        public Mismatch(String path, String reason, String detail) {
             this(new RemoteFailure(path, reason, detail));
         }
 

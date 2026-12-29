@@ -2,6 +2,12 @@
 
 [发布工具索引](../publisher-cli.md) · [验收矩阵](testing.md) · [仓库开发验证](../../development.md)
 
+## 启动检查与发布职责拆分
+
+保留四个 Gradle 模块，具体依赖方向见[工程边界](architecture.md#java-包与调用边界)。历史验收记录中的综合测试已按[发布工具测试矩阵](testing.md#命令会话与文件边界)和[启动器复测入口](../testing.md#当前验收范围与复测入口)拆分。
+
+在独立工程执行 `.\gradlew.bat build --continue --offline`，173 项 Java 测试及 11 项前端测试通过。将构建产物传给根工程的 `YANYUGE_TEST_PUBLISHER_JAR` 后，启动器自有包通过 252 项，含回环互操作。另有 1 项真实公开站点检查按条件跳过。`checkstyle` 和 `checkTranslations` 通过。用 `jdeps` 核对编译后的 12 个工具包，内部包之间没有循环依赖。未连接真实 COS 或启动游戏。
+
 ## 测试实例协作组包
 
 第一期三个入口已实现。开发版启动器提供独立测试安装和按实例开启的组包模式。发布工具的 `instance` 和网页共用本机绑定，复用 [sync](sync.md#测试组包实例) 的三方比较、备份、恢复和发布校验。使用独立测试订阅和现有存储，不改变生产清单或迁移玩家文件。测试资格管理、访问控制和并发发布不在本期范围。
@@ -32,15 +38,15 @@
 
 Windows 下在独立工程执行 `.\gradlew.bat --offline build check shadowJar --rerun-tasks`，136 项测试全部通过，无跳过。用本次 JAR 运行根工程的 PublisherInteropTest、PackSubscriptionTest、PackManifestParserTest 和 PackDownloadsTest，119 项全部通过，无跳过。`checkstyle` 和 `checkTranslations` 通过，仍有既有 JavaFX 模块警告。
 
-- [发行 JAR 测试](../../../../tools/pack-publisher/publisher-cli/src/test/java/cn/qwaecd/publisher/cli/PublisherTest.java)模拟从本地已发布的序号 1 接手，在新项目修改输入、生成序号 2、用原公钥验签、预演并写入独立本地站点。另用合成 COS 环境变量和临时令牌验证选中连接的导入及凭据脱敏。覆盖工作锁、未完成事务、扫描阻塞、错误指纹、口令和拒绝覆盖。
-- [归档测试](../../../../tools/pack-publisher/publisher-core/src/test/java/cn/qwaecd/publisher/core/HandoffArchiveTest.java)覆盖认证失败、截断、越界、重名、非加密条目与 Windows 文件权限。交互验证使用 JDK 17、PowerShell 和临时密钥，实际完成隐藏输入、导出、`Expand-Archive` 解压外层、随包 JAR 导入、离线构建和本地预演。限制导出和导入进程各使用 64 MiB Java 堆时，16 MiB 合成文件的 SHA-256 在交接前后一致。
+- [发行 JAR 测试](../../../../tools/pack-publisher/publisher-cli/src/test/java/cn/qwaecd/publisher/cli/HandoffCliTest.java)模拟从本地已发布的序号 1 接手，在新项目修改输入、生成序号 2、用原公钥验签、预演并写入独立本地站点。另用合成 COS 环境变量和临时令牌验证选中连接的导入及凭据脱敏。覆盖工作锁、未完成事务、扫描阻塞、错误指纹、口令和拒绝覆盖。
+- [归档测试](../../../../tools/pack-publisher/publisher-core/src/test/java/cn/qwaecd/publisher/core/handoff/HandoffArchiveTest.java)覆盖认证失败、截断、越界、重名、非加密条目与 Windows 文件权限。交互验证使用 JDK 17、PowerShell 和临时密钥，实际完成隐藏输入、导出、`Expand-Archive` 解压外层、随包 JAR 导入、离线构建和本地预演。限制导出和导入进程各使用 64 MiB Java 堆时，16 MiB 合成文件的 SHA-256 在交接前后一致。
 - 未使用生产密钥、真实 COS 或玩家文件，未验证跨操作系统交接及超大 ZIP64 归档。
 
 ## 同订阅加载器换版验收记录
 
 在 Windows 的 `tools/pack-publisher/` 运行 `.\gradlew.bat --offline build check shadowJar --rerun-tasks`，110 项测试全部通过。另用 JDK 17 运行独立 JAR 的 `docs commands/diff --json`，确认加载器差异字段已写入离线文档。
 
-[VersionTest](../../../../tools/pack-publisher/publisher-core/src/test/java/cn/qwaecd/publisher/core/VersionTest.java) 用合成输入和临时密钥验证 NeoForge、Forge、Fabric 的升级、跳号、回退、历史复验和复用，以及低序号、同序号改版、跨游戏版本、跨加载器、其他固定加载器换版的拒绝路径。[PublisherTest](../../../../tools/pack-publisher/publisher-cli/src/test/java/cn/qwaecd/publisher/cli/PublisherTest.java) 在临时本地存储验证配置与候选版本不一致时阻止预演，重新构建后仅改变加载器即可生成更高序号，差异列出新旧版本，发布无需重传文件对象。这组测试未下载或启动游戏，也未访问真实 COS。
+[VersionTest](../../../../tools/pack-publisher/publisher-core/src/test/java/cn/qwaecd/publisher/core/VersionTest.java) 用合成输入和临时密钥验证 NeoForge、Forge、Fabric 的升级、跳号、回退、历史复验和复用，以及低序号、同序号改版、跨游戏版本、跨加载器、其他固定加载器换版的拒绝路径。[LocalPublicationTest](../../../../tools/pack-publisher/publisher-cli/src/test/java/cn/qwaecd/publisher/cli/LocalPublicationTest.java) 在临时本地存储验证配置与候选版本不一致时阻止预演，重新构建后仅改变加载器即可生成更高序号，差异列出新旧版本，发布无需重传文件对象。这组测试未下载或启动游戏，也未访问真实 COS。
 
 ## PowerShell 中文输出验收记录
 
@@ -86,7 +92,7 @@ Windows 下使用隔离临时目录和动态生成的测试密钥验证 `key exp
 
 已实现[离线扫描与策略](scanning.md)。核心模块处理输入、摘要、Mod 元数据及策略，CLI 组装请求、展示诊断、加锁并保存报告。无启动器工程依赖，未修改上游文件或玩家协议，无新增上游同步接入点。
 
-- Windows、JDK 17.0.11、Gradle 9.9.3 下 `.\gradlew.bat --offline clean build check shadowJar` 通过。[核心测试](../../../../tools/pack-publisher/publisher-core/src/test/java/cn/qwaecd/publisher/core/PackScannerTest.java) 19 例、[CLI 测试](../../../../tools/pack-publisher/publisher-cli/src/test/java/cn/qwaecd/publisher/cli/PublisherTest.java) 29 例全部通过。覆盖五种描述格式、多 ID、别名和大小写冲突、过滤、链接、私有数据、输入消失、降级、严格模式、锁、报告轮转与独立进程。根工程 `.\gradlew.bat checkstyle checkTranslations` 通过。
+- Windows、JDK 17.0.11、Gradle 9.9.3 下 `.\gradlew.bat --offline clean build check shadowJar` 通过。[核心测试](../../../../tools/pack-publisher/publisher-core/src/test/java/cn/qwaecd/publisher/core/scan/PackScannerTest.java) 19 例、[CLI 扫描测试](../../../../tools/pack-publisher/publisher-cli/src/test/java/cn/qwaecd/publisher/cli/ScanCliTest.java) 29 例全部通过。覆盖五种描述格式、多 ID、别名和大小写冲突、过滤、链接、私有数据、输入消失、降级、严格模式、锁、报告轮转与独立进程。根工程 `.\gradlew.bat checkstyle checkTranslations` 通过。
 - 使用单 JAR 在仓库外中文临时目录执行 `init` 和 `scan --offline --json`。合成输入得到 8 个候选、5 个已识别 Mod、2 个排除项、0 个阻塞项，损坏 JAR 产生 1 条降级警告。报告含相对路径、SHA-256、类别、策略、顶层 ID、权限及原因。
 - 未验证其他操作系统、真实整合包、平台服务及玩家端互操作。未实现平台查询和缓存，未生成签名产物。后续阶段记录如下。
 
@@ -99,7 +105,7 @@ P3 完成[签名快照](manifest-signing.md)、自托管去重、外部公钥复
 
 ```powershell
 $env:YANYUGE_TEST_PUBLISHER_JAR = (Resolve-Path tools/pack-publisher/build/libs/pack-publisher-0.3.0.jar).Path
-.\gradlew.bat :HMCL:test --rerun --tests xin.yanyuge.launcher.modpack.subscription.PublisherInteropTest --tests xin.yanyuge.launcher.modpack.subscription.PackSubscriptionTest --tests xin.yanyuge.launcher.modpack.manifest.PackManifestParserTest --tests xin.yanyuge.launcher.modpack.download.PackDownloadsTest checkstyle checkTranslations
+.\gradlew.bat :HMCL:test --rerun --tests "xin.yanyuge.launcher.*" checkstyle checkTranslations
 ```
 
 - 黑盒测试从独立进程生成临时密钥对和首版产物。玩家端开发工厂通过本机回环服务验签、下载并核对原始内容。第二版显式指定 revision 2，使用合成缓存提供两个平台来源，玩家端接受更新，外部 Mod 不生成备用对象。只新增下游测试，无生产信任、玩家端业务、根工程依赖或上游同步接入点变化。

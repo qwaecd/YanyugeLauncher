@@ -1,5 +1,16 @@
 package cn.qwaecd.publisher.core;
 
+import cn.qwaecd.publisher.core.history.PublicationHistory;
+import cn.qwaecd.publisher.core.publish.Publication;
+import cn.qwaecd.publisher.core.scan.PackScanner;
+import cn.qwaecd.publisher.core.scan.ScanRequest;
+import cn.qwaecd.publisher.core.snapshot.BuildRequest;
+import cn.qwaecd.publisher.core.snapshot.ManifestV1;
+import cn.qwaecd.publisher.core.snapshot.PackKeys;
+import cn.qwaecd.publisher.core.snapshot.PackSource;
+import cn.qwaecd.publisher.core.snapshot.SignedManifest;
+import cn.qwaecd.publisher.core.snapshot.VersionConflict;
+
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Unmodifiable;
 import org.jetbrains.annotations.Nullable;
@@ -72,6 +83,8 @@ class VersionTest {
     private static final class Store implements StorageBackend {
         /// 远端内容。
         final Map<String, byte[]> data = new java.util.concurrent.ConcurrentHashMap<>();
+        /// 同时记录成功和失败的写入尝试。
+        final java.util.concurrent.atomic.AtomicInteger puts = new java.util.concurrent.atomic.AtomicInteger();
         /// 拒绝写入的前缀。
         String fail = "none";
 
@@ -87,6 +100,7 @@ class VersionTest {
 
         /// 允许模拟上传或提交中断。
         public void put(String key, Path source, String hash) throws IOException {
+            puts.incrementAndGet();
             if (key.equals(fail) || key.startsWith(fail + "/"))
                 throw new IOException();
             data.put(key, Files.readAllBytes(source));
@@ -101,6 +115,43 @@ class VersionTest {
         public void close() {}
     }
 
+    /// 状态、预演、计划拒绝均不得触发对象上传或产生事务与历史。
+    @Test
+    void readOnlyModesNeverWrite() throws Exception {
+        url = "http://127.0.0.1:1/pack/";
+        var site = new Store();
+        var job = request("dev", 0, "v1");
+        SnapshotBuilder.build(job, Map.of());
+        var service = new Publication(job.output(), job.work(), "dev", "local", "site", url, keys, true, true, 2);
+        var checks = checks(job);
+        var history = new PublicationHistory(job.work(), url, keys);
+        var before = history.summary("dev");
+        checks.verify(false, RemoteOptions.DEFAULT);
+        checks.diff(true);
+        service.run(site, checks, Publication.Mode.STATUS);
+        service.run(site, checks, Publication.Mode.PREVIEW);
+        /// 在任何上传前拒绝变更的计划。
+        @NotNullByDefault
+        class Reject implements Publication.Listener {
+            /// 模拟浏览器预演计划已经失效。
+            public void planned(Publication.Plan plan) throws IOException {
+                assertFalse(plan.uploads().isEmpty());
+                throw new IOException("rejected");
+            }
+
+            /// 拒绝后没有上传进度。
+            public void progress(String phase, int completed, int total) {
+                fail(phase);
+            }
+        }
+        assertThrows(IOException.class, () -> service.run(site, checks, Publication.Mode.PUBLISH, RemoteOptions.DEFAULT, new Reject()));
+        assertEquals(0, site.puts.get());
+        history.checkTransactions("dev");
+        assertEquals(before, history.summary("dev"));
+        service.run(site, checks, Publication.Mode.PUBLISH);
+        assertTrue(site.puts.get() > 0);
+    }
+
     /// 已知中断可恢复，外部改动和不同目的地不可覆盖。
     @Test
     void transaction() throws Exception {
@@ -109,27 +160,27 @@ class VersionTest {
         SnapshotBuilder.build(job, Map.of());
         var service = new Publication(job.output(), job.work(), "dev", "local", "site", url, keys, true, true, 2);
         site.fail = "files";
-        assertThrows(IOException.class, () -> service.run(site, checks(job), false, false));
+        assertThrows(IOException.class, () -> service.run(site, checks(job), Publication.Mode.PUBLISH));
         assertTrue(site.data.isEmpty());
         site.fail = "manifest.json";
-        assertThrows(IOException.class, () -> service.run(site, checks(job), false, false));
+        assertThrows(IOException.class, () -> service.run(site, checks(job), Publication.Mode.PUBLISH));
         assertTrue(site.data.containsKey("manifest.json.sig"));
         assertThrows(VersionConflict.class, () -> SnapshotBuilder.build(job, Map.of()));
         var other = new Publication(job.output(), job.work(), "dev", "local", "other", url, keys, true, true, 1);
-        assertThrows(VersionConflict.class, () -> other.run(site, checks(job), false, false));
+        assertThrows(VersionConflict.class, () -> other.run(site, checks(job), Publication.Mode.PUBLISH));
         site.fail = "none";
         site.data.put("manifest.json", new byte[]{1});
-        assertThrows(VersionConflict.class, () -> service.run(site, checks(job), false, false));
+        assertThrows(VersionConflict.class, () -> service.run(site, checks(job), Publication.Mode.PUBLISH));
         site.data.remove("manifest.json");
-        assertTrue(service.run(site, checks(job), false, false).get("recovering").getAsBoolean());
+        assertTrue(service.run(site, checks(job), Publication.Mode.PUBLISH).get("recovering").getAsBoolean());
         String object = site.data.keySet().stream().filter(k -> k.startsWith("files/")).findFirst().orElseThrow();
         site.data.put(object, new byte[3]);
-        assertEquals(1, service.run(site, checks(job), false, false).get("uploadObjects").getAsInt());
+        assertEquals(1, service.run(site, checks(job), Publication.Mode.PUBLISH).get("uploadObjects").getAsInt());
         SnapshotBuilder.build(request("dev", 0, "v2"), Map.of());
         site.fail = "manifest.json";
-        assertThrows(IOException.class, () -> service.run(site, checks(job), false, false));
+        assertThrows(IOException.class, () -> service.run(site, checks(job), Publication.Mode.PUBLISH));
         site.fail = "none";
-        assertTrue(service.run(site, checks(job), false, false).get("recovering").getAsBoolean());
+        assertTrue(service.run(site, checks(job), Publication.Mode.PUBLISH).get("recovering").getAsBoolean());
         assertEquals(2, MetadataPair.read(site).verified(keys, url).revision());
     }
 
@@ -144,10 +195,10 @@ class VersionTest {
             var job = request("dev", 0, "v1");
             SnapshotBuilder.build(job, Map.of());
             var service = new Publication(job.output(), job.work(), "dev", "local", "site", url, keys, false, false, 1);
-            var pending = service.run(site, checks(job), false, false);
+            var pending = service.run(site, checks(job), Publication.Mode.PUBLISH);
             assertTrue(pending.get("publicPending").getAsBoolean());
             assertEquals("manifest.json", pending.getAsJsonObject("publicError").get("path").getAsString());
-            var status = service.run(site, checks(job), true, true);
+            var status = service.run(site, checks(job), Publication.Mode.STATUS);
             assertEquals("UNAVAILABLE", status.get("publicState").getAsString());
             assertEquals("HTTP_ERROR", status.getAsJsonObject("publicError").get("reason").getAsString());
             assertEquals("STORED", checks(job).diff(true).baseline());
@@ -159,8 +210,8 @@ class VersionTest {
                     out.write(bytes);
                 }
             });
-            assertEquals("PUBLISHED", service.run(site, checks(job), false, false).get("state").getAsString());
-            assertEquals("SYNCED", service.run(site, checks(job), true, true).get("publicState").getAsString());
+            assertEquals("PUBLISHED", service.run(site, checks(job), Publication.Mode.PUBLISH).get("state").getAsString());
+            assertEquals("SYNCED", service.run(site, checks(job), Publication.Mode.STATUS).get("publicState").getAsString());
             assertEquals("PUBLISHED", checks(job).diff(false).baseline());
         } finally {
             server.stop(0);
@@ -210,7 +261,7 @@ class VersionTest {
         var first = request("dev", 2, "v1", "1.21.1", loader, initial);
         var service = new Publication(first.output(), first.work(), "dev", "local", "site", url, keys, true, true, 1);
         SnapshotBuilder.build(first, Map.of());
-        service.run(site, checks(first), false, false);
+        service.run(site, checks(first), Publication.Mode.PUBLISH);
         for (long revision : List.of(1L, 2L)) {
             var blocked = request("dev", revision, "v1", "1.21.1", loader, upgraded);
             assertEquals("REVISION_CONFLICT", assertThrows(VersionConflict.class,
@@ -226,12 +277,12 @@ class VersionTest {
         assertEquals(initial, diff.previousLoaderVersion());
         assertEquals(upgraded, diff.loaderVersion());
         assertEquals(0, diff.newLocalBytes());
-        assertEquals(0, service.run(site, checks(next), false, false).get("uploadObjects").getAsInt());
+        assertEquals(0, service.run(site, checks(next), Publication.Mode.PUBLISH).get("uploadObjects").getAsInt());
 
         var rollback = request("dev", 0, "v1", "1.21.1", loader, initial);
         assertEquals(11, SnapshotBuilder.build(rollback, Map.of()).revision());
         assertEquals(upgraded, checks(rollback).diff(true).previousLoaderVersion());
-        service.run(site, checks(rollback), false, false);
+        service.run(site, checks(rollback), Publication.Mode.PUBLISH);
         assertEquals(initial, MetadataPair.read(site).verified(keys, url).loaderVersion());
         assertEquals(11, checks(rollback).verify(false).revision());
         assertTrue(SnapshotBuilder.build(rollback, Map.of()).unchanged());
@@ -242,7 +293,7 @@ class VersionTest {
     void fixedIdentity() throws Exception {
         var first = request("dev", 1, "v1");
         SnapshotBuilder.build(first, Map.of());
-        var original = checks(first).current;
+        var original = checks(first).current();
         var history = new PublicationHistory(first.work(), url, keys);
         history.record(first.output(), "dev", "local", PublicationHistory.State.PUBLISHED);
         for (var blocked : List.of(request("dev", 2, "v2", "1.21.2", "neoforge", "21.2.0"),

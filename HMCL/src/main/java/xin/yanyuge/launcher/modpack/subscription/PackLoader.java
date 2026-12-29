@@ -56,7 +56,7 @@ final class PackLoader {
         @Nullable String version = installed(instance.getManifest(), expected);
         GameVersionNumber detected = instance.getVersion();
         if (!detected.equals(GameVersionNumber.unknown()) && !expected.minecraft().equals(detected.toString()))
-            throw new IOException("Server pack component change unsupported");
+            throw new PackFailure(PackFailure.Kind.COMPONENT, "Server pack component change unsupported");
         if (version != null && expected.loader() == GameComponentType.FABRIC
                 && !fabricLibrariesMatch(instance.getResolvedManifest(), expected.minecraft(), version))
             return null;
@@ -67,27 +67,27 @@ final class PackLoader {
     /// ambiguous patches and library-only loaders cannot be safely removed by HMCL.
     static @Nullable String installed(GameInstanceManifest manifest, Game expected) throws IOException {
         if (!supported(expected.loader()) || !manifest.isModifiable() || !manifest.isRoot())
-            throw new IOException("Server pack component change unsupported");
+            throw new PackFailure(PackFailure.Kind.COMPONENT, "Server pack component change unsupported");
         boolean game = false;
         @Nullable String version = null;
         for (var patch : manifest.getPatches()) {
             @Nullable GameComponentType type = patch.id() == null ? null : GameComponentType.fromPatchId(patch.id());
             if (type == GameComponentType.GAME) {
                 if (game || patch.isHidden() || !expected.minecraft().equals(patch.version()))
-                    throw new IOException("Server pack component change unsupported");
+                    throw new PackFailure(PackFailure.Kind.COMPONENT, "Server pack component change unsupported");
                 game = true;
             } else if (type != null && type.isModLoader()) {
                 if (type != expected.loader() || version != null || patch.isHidden()
                         || patch.version() == null || patch.version().isBlank())
-                    throw new IOException("Server pack component change unsupported");
+                    throw new PackFailure(PackFailure.Kind.COMPONENT, "Server pack component change unsupported");
                 version = patch.version();
             }
         }
         if (!game)
-            throw new IOException("Server pack component change unsupported");
+            throw new PackFailure(PackFailure.Kind.COMPONENT, "Server pack component change unsupported");
         for (var mark : GameComponentAnalyzer.analyze(manifest, null)) {
             if (mark.componentType().isModLoader() && !mark.clear())
-                throw new IOException("Server pack component change unsupported");
+                throw new PackFailure(PackFailure.Kind.COMPONENT, "Server pack component change unsupported");
         }
         return version;
     }
@@ -103,7 +103,7 @@ final class PackLoader {
             }
             if (!refresh)
                 return resolve(provider, target, true);
-            throw new IOException("Server pack loader unavailable");
+            throw new PackFailure(PackFailure.Kind.UNAVAILABLE, "Server pack loader unavailable");
         });
     }
 
@@ -137,12 +137,12 @@ final class PackLoader {
                         .withStageHints(new InstallStage.Component(target.loader(), remote.getSelfVersion()), InstallStage.LIBRARIES))
                 .thenComposeAsync(updated -> {
                     if (!updated.id().equals(instance.getId()) || !matches(target, installed(updated, target)))
-                        throw new IOException("Server pack loader mismatch");
+                        throw new PackFailure(PackFailure.Kind.LOADER, "Server pack loader mismatch");
                     var before = instance.getResolvedManifest();
                     var after = instance.getSnapshot().resolve(updated);
                     if (target.loader() == GameComponentType.FABRIC
                             && !fabricLibrariesMatch(after, target.minecraft(), target.loaderVersion()))
-                        throw new IOException("Server pack loader mismatch");
+                        throw new PackFailure(PackFailure.Kind.LOADER, "Server pack loader mismatch");
                     // A loader-only transaction never replaces the primary client or redirects its downloads.
                     var oldClient = before.getDownloadInfo();
                     var newClient = after.getDownloadInfo();
@@ -150,7 +150,7 @@ final class PackLoader {
                             || !Objects.equals(oldClient.getSha1(), newClient.getSha1())
                             || !Objects.equals(oldClient.getUrl(), newClient.getUrl())
                             || oldClient.getSize() != newClient.getSize())
-                        throw new IOException("Server pack loader mismatch");
+                        throw new PackFailure(PackFailure.Kind.LOADER, "Server pack loader mismatch");
                     return manager.checkComponentCompletionAsync(after, true).thenSupplyAsync(() -> updated);
                 });
     }

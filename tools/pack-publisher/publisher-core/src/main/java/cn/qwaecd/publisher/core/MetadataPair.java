@@ -1,5 +1,9 @@
 package cn.qwaecd.publisher.core;
 
+import cn.qwaecd.publisher.core.snapshot.ManifestV1;
+import cn.qwaecd.publisher.core.snapshot.PackKeys;
+import cn.qwaecd.publisher.core.snapshot.SignedManifest;
+
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Unmodifiable;
@@ -11,14 +15,14 @@ import java.util.*;
 
 /// 远端可能处于双文件切换中途。仅允许用已验签的本地事务解释半对状态。
 @NotNullByDefault
-record MetadataPair(byte @Nullable @Unmodifiable [] raw, byte @Nullable @Unmodifiable [] signature) {
+public record MetadataPair(byte @Nullable @Unmodifiable [] raw, byte @Nullable @Unmodifiable [] signature) {
     /// 清单路径。
-    static final String MANIFEST = "manifest.json";
+    public static final String MANIFEST = "manifest.json";
     /// 签名路径。
-    static final String SIGNATURE = "manifest.json.sig";
+    public static final String SIGNATURE = "manifest.json.sig";
 
     /// 获取原始字节，不在此处解析不可信内容。
-    static MetadataPair read(StorageBackend backend) throws IOException {
+    public static MetadataPair read(StorageBackend backend) throws IOException {
         return new MetadataPair(get(backend, MANIFEST, ManifestV1.LIMIT), get(backend, SIGNATURE, 64));
     }
 
@@ -38,17 +42,17 @@ record MetadataPair(byte @Nullable @Unmodifiable [] raw, byte @Nullable @Unmodif
     }
 
     /// 从可信快照构造。
-    static MetadataPair of(SignedManifest signed) {
+    public static MetadataPair of(SignedManifest signed) {
         return new MetadataPair(signed.raw(), signed.signature());
     }
 
     /// 空目录可用于首次发布。
-    boolean absent() {
+    public boolean absent() {
         return raw == null && signature == null;
     }
 
     /// 先验签后解析。
-    SignedManifest verified(List<PublicKey> keys, String url) throws GeneralSecurityException {
+    public SignedManifest verified(List<PublicKey> keys, String url) throws GeneralSecurityException {
         if (raw == null || signature == null)
             throw new SignatureException("INCOMPLETE");
         PackKeys.verify(keys, url, raw, signature);
@@ -56,12 +60,12 @@ record MetadataPair(byte @Nullable @Unmodifiable [] raw, byte @Nullable @Unmodif
     }
 
     /// 比较原始字节而非解析结果。
-    boolean same(MetadataPair other) {
+    public boolean same(MetadataPair other) {
         return Arrays.equals(raw, other.raw) && Arrays.equals(signature, other.signature);
     }
 
     /// 保存事务证据。
-    void save(Path path) throws IOException {
+    public void save(Path path) throws IOException {
         Files.createDirectory(path);
         if (raw != null && signature != null) {
             Files.write(path.resolve(MANIFEST), raw);

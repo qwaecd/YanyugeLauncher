@@ -5,16 +5,18 @@ import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Unmodifiable;
 import xin.yanyuge.launcher.modpack.manifest.PackManifest.Entry;
-import xin.yanyuge.launcher.modpack.subscription.PackTrust.Publication;
+import xin.yanyuge.launcher.modpack.publication.PackPublication;
 
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 /// Read-only comparison result. Stage all inputs before changing any path, including reuse sources.
+/// Previous state and transaction identify the reviewed generation, including same-revision repairs.
 /// The target publication and next state belong to the same future successful commit.
 @NotNullByDefault
-public record PackPlan(Publication installed, Publication target, @Unmodifiable List<Change> changes, State next,
-                       @Nullable Loader loader) {
+public record PackPlan(PackPublication installed, PackPublication target, @Unmodifiable List<Change> changes, State next,
+                       @Nullable Loader loader, State previous, @Nullable UUID transaction) {
     /// Freeze the operation order independently of the planner.
     public PackPlan {
         changes = List.copyOf(changes);

@@ -22,15 +22,15 @@
 
 ## 第一阶段 · 阻止旧工作副本覆盖团队版本
 
-- [WorkingCopy](../../../../tools/pack-publisher/publisher-core/src/main/java/cn/qwaecd/publisher/core/WorkingCopy.java) 按完整订阅 URL 和输入目录区分工作副本。项目内目录使用相对路径，项目外使用规范化绝对路径。`.publisher/bases/` 下的回执引用实际采用的签名清单。单纯查看状态、检查更新、预演或拷贝历史不会推进它。
+- [WorkingCopy](../../../../tools/pack-publisher/publisher-core/src/main/java/cn/qwaecd/publisher/core/history/WorkingCopy.java) 按完整订阅 URL 和输入目录区分工作副本。项目内目录使用相对路径，项目外使用规范化绝对路径。`.publisher/bases/` 下的回执引用实际采用的签名清单。单纯查看状态、检查更新、预演或拷贝历史不会推进它。
 - [构建](manifest-signing.md)时，有共同版本的候选将其原始清单的 SHA-256 写入签名覆盖的可选顶层字段 `baseManifestSha256`。候选归属另存于 `.publisher/candidates/`。上传机可只拿签名产物和验证配置，无法凭空替另一输入目录推进基线。
-- [Publication](../../../../tools/pack-publisher/publisher-core/src/main/java/cn/qwaecd/publisher/core/Publication.java) 在预演和正式发布时都先核对存储端原始清单、签名、身份、已用序号及未完成事务。较高序号的新候选必须准确引用当前清单。拒绝发生在上传内容对象和新建发布事务之前。相同原始清单仍可幂等补传、续验。首发、明确为空的新后端及已确认的原事务沿用既有规则。
+- [Publication](../../../../tools/pack-publisher/publisher-core/src/main/java/cn/qwaecd/publisher/core/publish/Publication.java) 在预演和正式发布时都先核对存储端原始清单、签名、身份、已用序号及未完成事务。较高序号的新候选必须准确引用当前清单。拒绝发生在上传内容对象和新建发布事务之前。相同原始清单仍可幂等补传、续验。首发、明确为空的新后端及已确认的原事务沿用既有规则。
 - 已有站点的旧清单仍可读取。旧签名包如果没有上述字段，不能直接替换另一个在线版本。升级后先运行 `sync`，确认一次再重新打包。交接导入会核对实际输入、模组身份、策略和加载器版本，能与随包最高可信清单完全对应时直接采用。否则首次同步要逐项确认本地差异。
 - 想恢复旧内容时也要先基于当前团队版本，明确选择要改回的文件，核对 `diff` 并以更高序号发布。没有强制覆盖或跳过验签选项。
 
 ## 第二阶段 · 合入更新并继续编辑
 
-[ProjectSync](../../../../tools/pack-publisher/publisher-core/src/main/java/cn/qwaecd/publisher/core/ProjectSync.java) 直接读取所选存储的元数据，避免公开缓存滞后。只需要可信公钥、项目配置和存储读取权限。同步会接收已写入存储但公开复验尚未通过的版本。`SYNCED` 表示已经采用该签名清单，不能据此宣称完成 `PUBLISHED`。确认玩家能否下载仍按[发布复验](publishing.md)操作。
+[ProjectSync](../../../../tools/pack-publisher/publisher-core/src/main/java/cn/qwaecd/publisher/core/sync/ProjectSync.java) 直接读取所选存储的元数据，避免公开缓存滞后。只需要可信公钥、项目配置和存储读取权限。同步会接收已写入存储但公开复验尚未通过的版本。`SYNCED` 表示已经采用该签名清单，不能据此宣称完成 `PUBLISHED`。确认玩家能否下载仍按[发布复验](publishing.md)操作。
 
 | 入口 | WebUI | CLI |
 |---|---|---|
@@ -44,7 +44,9 @@
 
 ### 比较规则
 
-[SyncPlan](../../../../tools/pack-publisher/publisher-core/src/main/java/cn/qwaecd/publisher/core/SyncPlan.java) 比较共同版本、本机重新扫描的内容和团队签名清单。受保护目录、排除项、目录连接、链接和非法路径继续服从[扫描边界](scanning.md)。
+[SyncPlan](../../../../tools/pack-publisher/publisher-core/src/main/java/cn/qwaecd/publisher/core/sync/SyncPlan.java) 比较共同版本、本机重新扫描的内容和团队签名清单。受保护目录、排除项、目录连接、链接和非法路径继续服从[扫描边界](scanning.md)。
+
+首次接手时，`ProjectSync` 按 `ScanDiagnostic` 的原因码和可公开的相对路径判断能否补建目录。已有基线时缺失的输入仍会阻止同步。`SyncPlan` 分开记录文件与设置变更，二者共用稳定的选择编号。只有文件变更进入文件移动流程。输出层为设置补回兼容的 `path` 展示标签。
 
 | 变化 | 处理 |
 |---|---|
@@ -59,14 +61,14 @@
 
 小型配置对比按需读取并复核摘要，只适用于 `config/` 或 `defaultconfigs/` 中双方都存在且不超过 64 KiB 的自托管 TOML、JSON 配置冲突。只显示能识别的部分开关和数值，如 `enabled`、`limit`。不回传文件原文、任意键值、注释、下载地址或解析错误。选择始终应用整份文件。复杂冲突先请对应成员核对，必要时在本地编辑后重新检查。
 
-实际采用的设置由[本机快照](../../../../tools/pack-publisher/publisher-cli/src/main/java/cn/qwaecd/publisher/cli/ProjectSettings.java)和已验签历史在内存中恢复。文件安装方式、模组必需状态和同摘要的模组来源可沿用上次发布选择。`--refresh`、`--no-external`、强制本地规则和后续显式配置变更仍有效。原始配置文件不改写，`config show` 展示配置本身。导出交接时沿用生效的文件选择。网页未打包的勾选与版本草稿不会被当成签名记录。
+实际采用的设置由[本机快照](../../../../tools/pack-publisher/publisher-cli/src/main/java/cn/qwaecd/publisher/cli/project/ProjectSettings.java)和已验签历史在内存中恢复。文件安装方式、模组必需状态和同摘要的模组来源可沿用上次发布选择。`--refresh`、`--no-external`、强制本地规则和后续显式配置变更仍有效。原始配置文件不改写，`config show` 展示配置本身。导出交接时沿用生效的文件选择。网页未打包的勾选与版本草稿不会被当成签名记录。
 
 本机编辑 `mods`、`rules` 或来源策略时，各组独立按整组设置重新生效。请核对该组影响的全部文件。采用团队文件时，即使本机已有相同字节，模组身份也要匹配签名清单。若出现 `SYNC_MOD_METADATA`，请核对两台机器的 `mods.directories` 和工具版本。
 
 ### 写入与恢复
 
 1. 计划摘要绑定目标位置、工作副本、两份原始清单摘要、有效设置、扫描结果及编号所依据的内容。应用前在本地工作锁中重算。编号只能引用这一轮的冲突，禁止缺项、额外项和重复编号。
-2. [SyncFiles](../../../../tools/pack-publisher/publisher-core/src/main/java/cn/qwaecd/publisher/core/SyncFiles.java) 先检查路径，下载至 `.publisher/sync/<备份编号>/incoming/`。自托管对象从选定后端读取，外部模组按清单中的 HTTPS 直链顺序尝试。核对长度、SHA-256 和输入安全约束，下载后再核对两端是否变化。
+2. [SyncFiles](../../../../tools/pack-publisher/publisher-core/src/main/java/cn/qwaecd/publisher/core/sync/SyncFiles.java) 先检查路径，下载至 `.publisher/sync/<备份编号>/incoming/`。自托管对象从选定后端读取，外部模组按清单中的 HTTPS 直链顺序尝试。核对长度、SHA-256 和输入安全约束，下载后再核对两端是否变化。
 3. 写入 `pending.json` 后才按文件切换，被替换或移除的文件移至相同备份目录的 `previous/`。备份与输入需在同一磁盘分区并支持原子移动，否则可能收到 `SYNC_VOLUME`。保存可信历史和新的工作基线后，将日志转为该输入的最近一次撤销记录。同步不改签名产物，不上传站点。
 4. 失败时逆序恢复。若进程中断，保留项目和备份，重新打开原目标恢复。未恢复时会阻止构建、预演和正式发布。撤销先核对受影响的文件及备份，遇到后续编辑就停止。恢复无需站点在线。撤销只影响本机，已用序号及团队版本保持不变，再次打包前先检查更新。
 5. 已有未完成的**发布**时优先用原签名包恢复发布，再同步。旧备份留在受保护的工作目录中，界面只允许撤销最近一次仍匹配工作基线的同步。

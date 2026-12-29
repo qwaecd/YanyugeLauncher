@@ -23,6 +23,19 @@ import java.util.concurrent.TimeoutException;
 /// Bounded HTTP transport for launcher and server pack metadata on worker threads.
 @NotNullByDefault
 public final class MetadataRequest {
+    /// Non-success response without the requested address or response body.
+    @NotNullByDefault
+    public static final class HttpFailure extends IOException {
+        /// Numeric HTTP response code.
+        public final int status;
+
+        /// Retain a diagnostic for logs independently of user-facing messages.
+        private HttpFailure(String operation, int status) {
+            super(operation + " HTTP " + status);
+            this.status = status;
+        }
+    }
+
     /// No redirects, including redirects to other paths on the same host.
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NEVER)
@@ -48,7 +61,7 @@ public final class MetadataRequest {
         try {
             var response = pending.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
             if (response.statusCode() != 200)
-                throw new IOException(operation + " HTTP " + response.statusCode());
+                throw new HttpFailure(operation, response.statusCode());
             return response.body();
         } catch (TimeoutException e) {
             throw new HttpTimeoutException(operation + " check timed out");

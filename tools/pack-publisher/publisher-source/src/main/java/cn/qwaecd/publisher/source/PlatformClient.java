@@ -3,7 +3,7 @@ package cn.qwaecd.publisher.source;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 
-import cn.qwaecd.publisher.core.PackSource;
+import cn.qwaecd.publisher.core.snapshot.PackSource;
 import cn.qwaecd.publisher.core.SourceResolver.Attempt;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;

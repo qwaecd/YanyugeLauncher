@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package xin.yanyuge.launcher.modpack.subscription;
 
+import org.jackhuang.hmcl.game.DefaultGameInstance;
 import org.jackhuang.hmcl.game.HMCLGameInstance;
 import org.jackhuang.hmcl.setting.GameSettings;
 import org.jackhuang.hmcl.task.Schedulers;
@@ -32,10 +33,19 @@ public final class PackStartup {
     public void begin(HMCLGameInstance instance, GameSettings.Effective settings, Consumer<HMCLGameInstance> launch) {
         boolean enabled = PackCheck.enabled(settings, justInstalled);
         justInstalled = false;
-        if (!instance.isModpack() && !PackCheck.pending(instance)) {
+        route(instance, instance.isModpack(), launch, () -> inspect(instance, enabled, launch));
+    }
+
+    /// The fast path must not bypass a publisher interruption, even on unchecked launches.
+    static <T extends DefaultGameInstance> void route(T instance, boolean modpack, Consumer<T> launch, Runnable inspect) {
+        if (!modpack && !PackMarkers.inspect(instance).pending())
             launch.accept(instance);
-            return;
-        }
+        else
+            inspect.run();
+    }
+
+    /// Recognize the subscription on a worker before entering the check or handing off to HMCL.
+    private void inspect(HMCLGameInstance instance, boolean enabled, Consumer<HMCLGameInstance> launch) {
         var packs = PackSettings.current();
         var check = new PackCheck(instance, instance.getRepository().getDependency(), () -> PackTrust.installed(packs), game);
         CompletableFuture.supplyAsync(check::managed, Schedulers.io()).whenCompleteAsync((managed, error) -> {

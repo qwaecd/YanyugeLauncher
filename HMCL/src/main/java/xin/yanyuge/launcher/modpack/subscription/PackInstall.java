@@ -9,7 +9,7 @@ import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 import xin.yanyuge.launcher.modpack.download.PackDownloads;
 import xin.yanyuge.launcher.modpack.manifest.PackManifest;
-import xin.yanyuge.launcher.modpack.subscription.PackTrust.Publication;
+import xin.yanyuge.launcher.modpack.publication.PackPublication;
 
 import java.io.IOException;
 import java.net.URI;
@@ -43,7 +43,7 @@ final class PackInstall {
     private final PackTrust trust;
 
     /// Exact snapshot moved into the live repository, retained through refresh retries.
-    private @Nullable Publication installed;
+    private @Nullable PackPublication installed;
 
     /// Do not launch a replacement or an unbound instance if the directory changed during refresh.
     DefaultGameInstance verifyInstalled(DefaultGameInstance instance) throws IOException {
@@ -138,7 +138,7 @@ final class PackInstall {
     }
 
     /// Build privately, then stage every file, including optional mods in their enabled form.
-    private Task<Path> prepare(Path workspace, GameInstanceID id, Publication publication) throws IOException {
+    private Task<Path> prepare(Path workspace, GameInstanceID id, PackPublication publication) throws IOException {
         check(workspace);
         var repository = new PackWorkspace(workspace);
         var manager = new DefaultDependencyManager(repository, target.getDownloadProvider(), target.getCacheRepository());

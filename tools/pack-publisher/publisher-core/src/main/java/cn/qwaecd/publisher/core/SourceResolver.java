@@ -1,5 +1,7 @@
 package cn.qwaecd.publisher.core;
 
+import cn.qwaecd.publisher.core.snapshot.PackSource;
+
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Unmodifiable;

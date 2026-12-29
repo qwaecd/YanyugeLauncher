@@ -4,6 +4,12 @@
 
 ## 当前验收范围与复测入口
 
+### 启动、订阅与下载边界
+
+- `PackRoutingTest.interruptedPublisherBlocksStartup` 走实际启动分流，验证无订阅、只有组包中断标记时两种检查设置都不会调用启动回调，同时覆盖普通实例和更新恢复分流。`PackBuildTest` 隔离构建身份，确认只有开发版识别组包同步标记。`PackSettingsTest` 使用公开测试向量。这三组测试都无需监听本机端口。
+- `PackPlannerTest.oneGenerationPerComparison` 验证一轮规划只使用同一代记录，`PackUpdateTest.replacedSubscriptionInvalidatesReview` 验证确认后更换记录会阻止写入。
+- `PackDownloadsTest.categorizedFailures` 检查平台查询与文件校验失败的分类、优先级及 URL 脱敏。`PackRoutingTest.downloadCategories` 核对各类别的提示。`PackChannelTest` 覆盖失败提示与继续启动的交接。
+
 ### 手动检查更新
 
 用本机发布工具 JAR 设置 `YANYUGE_TEST_PUBLISHER_JAR`，在根目录运行以下检查。此次 229 项测试全部通过，无跳过，包含发布工具回环互操作。另核对了开发版 EXE 内嵌的 JAR、入口类和 SHA-256。
@@ -12,13 +18,13 @@
 .\gradlew.bat :HMCL:test --rerun --tests "xin.yanyuge.launcher.modpack.*Pack*Test" --tests xin.yanyuge.launcher.modpack.subscription.PublisherInteropTest :HMCL:makeExecutables checkstyle checkTranslations --offline --continue
 ```
 
-`PackSubscriptionTest.manual*` 使用临时实例、回环签名服务和独立 JavaFX 场景，覆盖原订阅地址、无变化、同名新序号、确认前不写入、确认后不重复请求清单、文件变化、坏签名、受损订阅、游戏占用后重试、加载器修复与弹窗按钮。`authoringInstance` 还覆盖组包只读和确认前切入组包模式。`ordinaryAndServer` 检查普通实例和上游 Server 类型的识别结果。`PackBuildTest` 隔离验证开发与正式构建的信任范围。
+`PackManualUpdateTest` 和 `PackRoutingTest.manualDialogs` 使用临时实例、回环签名服务和独立 JavaFX 场景，覆盖原订阅地址、无变化、同名新序号、确认前不写入、确认后不重复请求清单、文件变化、坏签名、受损订阅、游戏占用后重试、加载器修复与弹窗按钮。`PackAuthoringTest.authoringInstance` 还覆盖组包只读和确认前切入组包模式。`PackStartupTest.ordinaryAndServer` 检查普通实例和上游 Server 类型的识别结果。`PackBuildTest` 隔离验证开发与正式构建的信任范围。
 
 发版前在隔离工作区复核列表和详情两个实际入口，尤其是操作未选中的实例、关闭启动检查、更新后版本标签刷新，以及其他整合包仍打开导入向导。本次未用正式签名构建连接生产订阅。
 
 ### 组包模式
 
-组包模式的构建隔离、切换和文件保护见 `PackBuildTest`、`PackSubscriptionTest.authoringInstance`、`PackUpdateTest.editorPermissions`。独立 JAR 互操作和本机界面见[发布工具验收](publisher/testing.md#测试实例协作组包)。实际发给成员前，用隔离工作区复核首页双入口、窄窗口的订阅确认、实例设置切换、游玩与组包各自的模组操作，以及退出模式后更新。
+组包模式的构建隔离、切换和文件保护见 `PackBuildTest`、`PackAuthoringTest.authoringInstance`、`PackUpdateTest.editorPermissions`。独立 JAR 互操作和本机界面见[发布工具验收](publisher/testing.md#测试实例协作组包)。实际发给成员前，用隔离工作区复核首页双入口、窄窗口的订阅确认、实例设置切换、游玩与组包各自的模组操作，以及退出模式后更新。
 
 以下各阶段记录保留当时的测试边界。P9 的统计早于取消修复，不能用它代表后续提交的全量测试结果。人工确认覆盖下载期间取消及游戏启动，真实客户端包进服、跨版升级、生产信任链和回退仍按[上线检查](deployment.md)逐项验收。
 
@@ -27,7 +33,7 @@
 在 Windows、JDK 21、Gradle 9.9.3 下，先在 `tools/pack-publisher` 运行 `.\gradlew.bat --offline build check shadowJar --rerun-tasks`，110 项全部通过。再按下文设置 `YANYUGE_TEST_PUBLISHER_JAR`，在根目录离线运行启动器联调命令。HMCL 共 619 项，608 通过、11 跳过、零失败。跳过项为 GameDirectoriesTest 1 项、原生窗口相关 9 项和未配置远程测试数据的 PublisherPublicTest 1 项。开发 JAR、checkstyle 和 checkTranslations 通过。
 
 - [PackLoaderTest](../../../HMCL/src/test/java/xin/yanyuge/launcher/modpack/subscription/PackLoaderTest.java) 使用受控组件源验证 NeoForge、Forge、Fabric 的精确版本选择、版本列表刷新、补丁与实际依赖校验。独立 CLI 回环联调覆盖只在更高 revision 改变加载器版本及后续回退。
-- [PackUpdateTest](../../../HMCL/src/test/java/xin/yanyuge/launcher/modpack/subscription/PackUpdateTest.java) 覆盖文件与实例 JSON 同批更新、中断恢复、冲突保护和取消。PackSubscriptionTest 覆盖本地修改确认、确认过期、失败后选择继续及另一个仓库已换版时的快照重读。[PackComponentAccessTest](../../../HMCL/src/test/java/xin/yanyuge/launcher/modpack/subscription/PackComponentAccessTest.java) 核对专属实例组件限制和普通实例行为。
+- [PackUpdateTest](../../../HMCL/src/test/java/xin/yanyuge/launcher/modpack/subscription/PackUpdateTest.java) 覆盖文件与实例 JSON 同批更新、中断恢复、冲突保护和取消。PackStartupTest 覆盖本地修改确认、确认过期、失败后选择继续及另一个仓库已换版时的快照重读。[PackComponentAccessTest](../../../HMCL/src/test/java/xin/yanyuge/launcher/modpack/subscription/PackComponentAccessTest.java) 核对专属实例组件限制和普通实例行为。
 - 在独立临时副本上两次运行 Minecraft 1.21.1 与真实 NeoForge 安装器的 `21.1.233 → 21.1.234 → 21.1.233` 测试。使用临时签名订阅，每次切换后刷新 HMCL 仓库，核对实例 ID、加载器补丁、签名订阅和主 JAR 摘要。直接获取组件列表超时，改用本机回环源提供两版列表和已对照官方 SHA-256 校验的安装材料，复用本地依赖，执行 HMCL 安装任务与整合包更新事务。
 
 本轮未验证公网完整下载、真实 Forge 或 Fabric 安装器、换版后的游戏启动和进服、生产签名和部署。上线前先升级启动器及发布工具，再按[部署交接](deployment.md)测试更高 revision 的加载器换版及回退。
@@ -51,7 +57,7 @@
 ```
 
 - [PackBuildTest](../../../HMCL/src/test/java/xin/yanyuge/launcher/modpack/subscription/PackBuildTest.java) 隔离构建标记，核对默认目录和自定义入口的限制。
-- [PackSubscriptionTest](../../../HMCL/src/test/java/xin/yanyuge/launcher/modpack/subscription/PackSubscriptionTest.java) 用真实 JavaFX 控件验证草稿与保存分离，预览只发送两次元数据请求。另用合成组件验证非默认目录首装、设置重读、恢复默认后原实例升级、Mod 权限、错钥和跨目录隔离。
+- [PackAuthoringTest](../../../HMCL/src/test/java/xin/yanyuge/launcher/modpack/subscription/PackAuthoringTest.java) 用真实 JavaFX 控件验证草稿与保存分离，预览只发送两次元数据请求。`PackInstallTest` 另用合成组件验证非默认目录首装、设置重读、恢复默认后原实例升级、Mod 权限、错钥和跨目录隔离。
 - [PublisherInteropTest](../../../HMCL/src/test/java/xin/yanyuge/launcher/modpack/subscription/PublisherInteropTest.java) 使用独立 CLI JAR 生成公钥 PEM 与四版合成发布。开发构建从同一个 PEM 调用设置页预览并通过自定义订阅验签。
 
 本次开发构建在 Windows 上使用 Gradle 9.9.3、JDK 21 和缓存依赖离线运行上述检查。HMCL 共 571 项，560 通过，11 跳过，零失败。跳过项为 GameDirectoriesTest 1 项、原生窗口相关 9 项和未指定远程 COS 测试数据的 PublisherPublicTest 1 项。独立 JAR 回环联调、checkstyle、checkTranslations 和开发 JAR 打包通过，仍有 JavaFX 模块和 Shadow 重复条目警告。隔离工作区实测开发 JAR 的通用设置页保存、重启回填、恢复默认以及启动器窗口和仓库初始化。构建限制通过临时元数据测试，未制作正式签名包，未验证远程测试地址、真实游戏下载或进服。
@@ -73,7 +79,7 @@
 
 ## P9 后续回归 · 取消响应
 
-- [PackSubscriptionTest.cancelBlockedDownload](../../../HMCL/src/test/java/xin/yanyuge/launcher/modpack/subscription/PackSubscriptionTest.java) 用回环服务发送部分响应后暂停。覆盖 HMCL 文件下载与完整的模拟首装。JDK 21 虚拟线程下，服务端未恢复发送时取消后 3 秒内收到停止通知，未重试、未启动、未发布实例，首装工作目录已清理。
+- [PackInstallTest.cancelBlockedDownload](../../../HMCL/src/test/java/xin/yanyuge/launcher/modpack/subscription/PackInstallTest.java) 用回环服务发送部分响应后暂停。覆盖 HMCL 文件下载与完整的模拟首装。JDK 21 虚拟线程下，服务端未恢复发送时取消后 3 秒内收到停止通知，未重试、未启动、未发布实例，首装工作目录已清理。
 - [PackProgressTest](../../../HMCL/src/test/java/xin/yanyuge/launcher/modpack/subscription/PackProgressTest.java) 在独立 JavaFX 场景触发取消按钮，覆盖正在运行和排队两种状态。确认窗口立即收起，任务保留到清理完成，排队取消不执行任务体。
 - 本机人工复测已确认下载期间取消生效，游戏成功启动。测试环境为 Minecraft 1.21.1、NeoForge 21.1.233。此次未验证进服，未排查外网下载卡顿原因，也未在 Java 17 上验证阻塞读取时延。
 
@@ -83,10 +89,10 @@
 
 ### 场景与复现
 
-以下前三个用例位于 [PackSubscriptionTest](../../../HMCL/src/test/java/xin/yanyuge/launcher/modpack/subscription/PackSubscriptionTest.java)。在仓库根目录运行下列命令可独立复测。
+以下前三个用例位于 [PackChannelTest](../../../HMCL/src/test/java/xin/yanyuge/launcher/modpack/subscription/PackChannelTest.java)。在仓库根目录运行下列命令可独立复测。
 
 ```powershell
-.\gradlew.bat :HMCL:test --tests 'xin.yanyuge.launcher.modpack.subscription.PackSubscriptionTest' --tests 'xin.yanyuge.launcher.modpack.subscription.PackBuildTest'
+.\gradlew.bat :HMCL:test --tests 'xin.yanyuge.launcher.modpack.subscription.PackChannelTest' --tests 'xin.yanyuge.launcher.modpack.subscription.PackBuildTest'
 ```
 
 | 用例 | 复现步骤与通过条件 |

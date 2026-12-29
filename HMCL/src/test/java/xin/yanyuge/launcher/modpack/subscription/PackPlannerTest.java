@@ -12,7 +12,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import xin.yanyuge.launcher.modpack.subscription.PackPlan.Change;
 import xin.yanyuge.launcher.modpack.subscription.PackPlan.State;
-import xin.yanyuge.launcher.modpack.subscription.PackTrust.Publication;
+import xin.yanyuge.launcher.modpack.publication.PackPublication;
 
 import java.io.IOException;
 import java.net.URI;
@@ -79,7 +79,7 @@ class PackPlannerTest {
     }
 
     /// Generate a signed publication without network access.
-    private Publication release(int revision, String @Unmodifiable ... entries) throws Exception {
+    private PackPublication release(int revision, String @Unmodifiable ... entries) throws Exception {
         return sign("""
                 {"schemaVersion":1,"id":"fixture","name":"Pack","version":"v%d","revision":%d,
                 "game":{"minecraft":"1.20.1","loader":{"type":"forge","version":"47"}},"files":[%s]}"""
@@ -87,7 +87,7 @@ class PackPlannerTest {
     }
 
     /// Bind the exact bytes to a non-default directory.
-    private Publication sign(String json) throws Exception {
+    private PackPublication sign(String json) throws Exception {
         URI directory = URI.create("https://example.invalid/pre-test/");
         Signature signature = Signature.getInstance("Ed25519");
         signature.initSign(signer.getPrivate());
@@ -106,11 +106,12 @@ class PackPlannerTest {
     }
 
     /// Check read-only behavior for both successful and rejected comparisons.
-    private PackPlan compare(Publication old, Publication next, State state) throws IOException {
-        new PackSubscriptions(instance, trust).saveInstalled(old);
+    private PackPlan compare(PackPublication old, PackPublication next, State state) throws IOException {
+        var store = new PackSubscriptions(instance, trust);
+        store.saveInstalled(old, java.util.UUID.randomUUID(), state);
         var before = snapshot();
         try {
-            return PackPlanner.plan(instance, trust, next, state);
+            return PackPlanner.plan(instance, trust, next, store.read().orElseThrow());
         } finally {
             assertEquals(before, snapshot());
         }
@@ -174,6 +175,24 @@ class PackPlannerTest {
         var plan = compare(release(2), next, new State(Set.of("returned"), Set.of()));
         assertEquals(List.of("fresh"), plan.changes().stream().map(Change::path).toList());
         assertEquals(Set.of("existing", "fresh", "returned"), plan.next().initialized());
+    }
+
+    /// Replacing modpack.cfg cannot splice a later publication into an already read history.
+    @Test
+    void oneGenerationPerComparison() throws Exception {
+        var store = new PackSubscriptions(instance, trust);
+        var first = release(1);
+        var second = release(2);
+        var target = release(3, file("fresh", "once", "init"));
+        store.saveInstalled(first, java.util.UUID.randomUUID(), new State(Set.of("fresh"), Set.of()));
+        var saved = store.read().orElseThrow();
+        store.saveInstalled(second, java.util.UUID.randomUUID(), State.EMPTY);
+        var earlier = PackPlanner.plan(instance, trust, target, saved);
+        assertEquals(first, earlier.installed());
+        assertTrue(earlier.changes().isEmpty());
+        var later = new PackUpdate(instance, trust, () -> false).plan(target);
+        assertEquals(second, later.installed());
+        assertEquals("fresh", later.changes().get(0).path());
     }
 
     /// The old optional archive may be renamed and lose its first ID without losing its disabled state.
@@ -253,7 +272,7 @@ class PackPlannerTest {
         }
         var old = release(1, file("redirect/data", "managed", "old"));
         new PackSubscriptions(instance, trust).saveInstalled(old);
-        var error = assertThrows(IOException.class, () -> PackPlanner.plan(instance, trust, release(2), State.EMPTY));
+        var error = assertThrows(IOException.class, () -> new PackUpdate(instance, trust, () -> false).plan(release(2)));
         assertTrue(error.getMessage().contains("redirect/data"));
         assertEquals("private", Files.readString(outside.resolve("data")));
     }
@@ -276,10 +295,10 @@ class PackPlannerTest {
     void reconstructSignedTarget() throws Exception {
         var old = release(1);
         var next = release(2);
-        var forged = new Publication(next.directory(), next.json(), next.signature(),
+        var forged = new PackPublication(next.directory(), next.json(), next.signature(),
                 release(2, file("unexpected", "managed", "data")).manifest());
         assertTrue(compare(old, forged, State.EMPTY).changes().isEmpty());
-        var tampered = new Publication(next.directory(), next.json() + " ", next.signature(), next.manifest());
+        var tampered = new PackPublication(next.directory(), next.json() + " ", next.signature(), next.manifest());
         assertThrows(IOException.class, () -> compare(old, tampered, State.EMPTY));
     }
 

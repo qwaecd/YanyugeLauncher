@@ -5,7 +5,6 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpServer;
 import org.jetbrains.annotations.NotNullByDefault;
-import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Unmodifiable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -411,6 +410,10 @@ final class WebServerTest {
             assertFalse(Files.exists(remote));
             web.act("built");
             failed(web.publish(dry), "PREVIEW_REQUIRED");
+            var readOnly = web.act("preview");
+            assertFalse(web.act("status").has("plan"));
+            failed(web.publish(readOnly), "PREVIEW_REQUIRED");
+            assertFalse(Files.exists(remote));
             var valid = web.act("preview");
             web.send(web.post("cancel-picker", "{\"revision\":" + web.revision + "}"), 409);
             assertEquals(valid.get("plan"), web.state().get("plan"));
@@ -516,6 +519,8 @@ final class WebServerTest {
             assertFalse(stage.has("plan") || stage.has("candidate"));
             assertEquals("staging", stage.getAsJsonObject("project").get("target").getAsString());
             failed(web.publish(plan), "PREVIEW_REQUIRED");
+            assertFalse(Files.exists(dir.resolve("staging/test/manifest.json")));
+            assertFalse(Files.exists(dir.resolve("staging/main/manifest.json")));
             var built = web.act("build", selection(stage));
             assertEquals(revision, built.getAsJsonObject("candidate").get("revision").getAsString());
             var stagingPlan = web.act("preview");
@@ -553,7 +558,7 @@ final class WebServerTest {
             for (var file : files.skip(1).toList())
                 Files.copy(file, root.resolve(dir.resolve("client").relativize(file)));
         }
-        var state = PublisherTest.editor(root, dir.resolve("staging/main"), dir.resolve("keys/public-key.pem"),
+        var state = PublisherFixture.editor(root, dir.resolve("staging/main"), dir.resolve("keys/public-key.pem"),
                 "http://127.0.0.1:1/main/");
         try (var web = new Browser(dir, "--instance", game.toString())) {
             web.state();

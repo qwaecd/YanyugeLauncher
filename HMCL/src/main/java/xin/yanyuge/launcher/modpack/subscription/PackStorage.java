@@ -37,11 +37,11 @@ final class PackStorage implements AutoCloseable {
         channel = FileChannel.open(home.resolve("instance.lock"), CREATE, WRITE, NOFOLLOW_LINKS);
         try {
             if (channel.tryLock() == null)
-                throw new IOException("Pack instance busy");
+                throw new PackFailure(PackFailure.Kind.BUSY, "Pack instance busy");
         } catch (IOException | RuntimeException failure) {
             channel.close();
             if (failure instanceof OverlappingFileLockException)
-                throw new IOException("Pack instance busy");
+                throw new PackFailure(PackFailure.Kind.BUSY, "Pack instance busy");
             throw failure;
         }
     }

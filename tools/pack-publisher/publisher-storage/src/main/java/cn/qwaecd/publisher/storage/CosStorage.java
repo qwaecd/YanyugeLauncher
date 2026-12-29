@@ -1,11 +1,10 @@
 package cn.qwaecd.publisher.storage;
 
-import cn.qwaecd.publisher.core.ScanPaths;
+import cn.qwaecd.publisher.core.scan.ScanPaths;
 import cn.qwaecd.publisher.core.StorageBackend;
 
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
-import org.jetbrains.annotations.Unmodifiable;
 
 import com.qcloud.cos.*;
 import com.qcloud.cos.auth.*;

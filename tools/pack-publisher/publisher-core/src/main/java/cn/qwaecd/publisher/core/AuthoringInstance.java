@@ -1,5 +1,12 @@
 package cn.qwaecd.publisher.core;
 
+import cn.qwaecd.publisher.core.scan.ScanPaths;
+import cn.qwaecd.publisher.core.snapshot.BoundedFiles;
+import cn.qwaecd.publisher.core.snapshot.ManifestV1;
+import cn.qwaecd.publisher.core.snapshot.PackKeys;
+import cn.qwaecd.publisher.core.snapshot.SignedManifest;
+import cn.qwaecd.publisher.core.snapshot.VersionConflict;
+
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.jetbrains.annotations.NotNullByDefault;
@@ -29,7 +36,12 @@ public final class AuthoringInstance {
     /// 启动器共享的实例事务目录。
     private static final String STATE = ".hmcl/state/yanyuge-pack";
     /// 由项目公钥复验的原始安装版本。
-    final SignedManifest installed;
+    private final SignedManifest installed;
+
+    /// 同步与构建使用同一份已验签安装记录，不从页面读取基线。
+    public SignedManifest installed() {
+        return installed;
+    }
     /// 对应的实例目录。
     private final Path root;
     /// 安装时所用的测试公钥。换钥需要启动器重新确认。
@@ -56,7 +68,7 @@ public final class AuthoringInstance {
 
     /// 通过有界且不跟随链接的读取取得启动器写入的 JSON。
     private static JsonObject read(Path path, int limit) throws IOException, GeneralSecurityException {
-        return JsonParser.parseString(new String(SnapshotBuilder.read(path, limit), UTF_8)).getAsJsonObject();
+        return JsonParser.parseString(new String(BoundedFiles.read(path, limit), UTF_8)).getAsJsonObject();
     }
 
     /// 普通工作目录沿用原行为。显式绑定、已标记实例及玩家订阅均不能退回普通目录处理。
@@ -130,7 +142,7 @@ public final class AuthoringInstance {
     }
 
     /// 发布工具不能升级游戏组件或降低安装时已确认的版本。
-    void checkRemote(String url, SignedManifest remote) throws GeneralSecurityException, VersionConflict {
+    public void checkRemote(String url, SignedManifest remote) throws GeneralSecurityException, VersionConflict {
         checkSignature(url, remote.raw(), remote.signature());
         if (remote.revision() < installed.revision()
                 || remote.revision() == installed.revision() && !remote.hash().equals(installed.hash()))
@@ -200,7 +212,7 @@ public final class AuthoringInstance {
     }
 
     /// 先有项目恢复日志，后有实例标记，最后才移动游戏文件。恢复期间复用相同的备份编号。
-    static void pending(Path root, String backup, boolean begin) throws IOException {
+    public static void pending(Path root, String backup, boolean begin) throws IOException {
         if (!marked(root))
             return;
         Path marker = root.resolve(STATE).resolve("publisher.pending");

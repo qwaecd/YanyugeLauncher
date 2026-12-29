@@ -77,7 +77,7 @@ final class PackGame {
                 if (process != null && process.isAlive()) {
                     long actual = startedAt(process);
                     if (expected == 0 || actual == 0 || expected == actual)
-                        throw new IOException("Pack instance running");
+                        throw new PackFailure(PackFailure.Kind.BUSY, "Pack instance running");
                 }
                 if (Files.isRegularFile(marker, NOFOLLOW_LINKS))
                     Files.deleteIfExists(marker);

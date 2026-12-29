@@ -1,10 +1,17 @@
 package cn.qwaecd.publisher.core;
 
+import cn.qwaecd.publisher.core.history.PublicationHistory;
+import cn.qwaecd.publisher.core.snapshot.BoundedFiles;
+import cn.qwaecd.publisher.core.snapshot.ManifestDiff;
+import cn.qwaecd.publisher.core.snapshot.ManifestV1;
+import cn.qwaecd.publisher.core.snapshot.PackKeys;
+import cn.qwaecd.publisher.core.snapshot.SignedManifest;
+import cn.qwaecd.publisher.core.snapshot.SnapshotVerifier;
+import cn.qwaecd.publisher.core.snapshot.VersionConflict;
+import com.google.gson.JsonObject;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
-import org.jetbrains.annotations.Unmodifiable;
 
-import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -17,7 +24,13 @@ import java.util.*;
 @NotNullByDefault
 public final class SnapshotChecks {
     /// 当前目标的已验证清单。
-    final SignedManifest current;
+    private final SignedManifest current;
+
+    /// 供发布服务核对持锁前后读到的候选。
+    public SignedManifest current() {
+        return current;
+    }
+
     /// 按 URL 隔离的历史。
     private final PublicationHistory.Baseline history;
     /// 公开地址的原始拼写。
@@ -29,7 +42,7 @@ public final class SnapshotChecks {
             throws IOException, GeneralSecurityException {
         this.url = url;
         current = SignedManifest.load(output, anchors, url);
-        SnapshotBuilder.verify(output, anchors, url, current.raw());
+        SnapshotVerifier.verify(output, anchors, url, current.raw());
         JsonObject game = current.json().getAsJsonObject("game");
         JsonObject component = game.getAsJsonObject("loader");
         if (!id.equals(current.json().get("id").getAsString()) || !minecraft.equals(game.get("minecraft").getAsString())
@@ -43,13 +56,13 @@ public final class SnapshotChecks {
     public static @Nullable String localDigest(Path directory) throws IOException, GeneralSecurityException {
         Path manifest = directory.resolve(MetadataPair.MANIFEST);
         return Files.notExists(manifest, LinkOption.NOFOLLOW_LINKS) ? null
-                : SignedManifest.digest(SnapshotBuilder.read(manifest, ManifestV1.LIMIT));
+                : SignedManifest.digest(BoundedFiles.read(manifest, ManifestV1.LIMIT));
     }
 
     /// 离线预览不建立信任、不检查文件内容；指定公钥时先验签再解析。
     public static JsonObject inspect(Path directory, @Nullable Path key, @Nullable String url)
             throws IOException, GeneralSecurityException {
-        var manifest = key == null ? SignedManifest.parse(SnapshotBuilder.read(directory.resolve("manifest.json"), ManifestV1.LIMIT))
+        var manifest = key == null ? SignedManifest.parse(BoundedFiles.read(directory.resolve("manifest.json"), ManifestV1.LIMIT))
                 : SignedManifest.load(directory, List.of(PackKeys.trusted(key)), Objects.requireNonNull(url)).json();
         var result = new JsonObject();
         result.addProperty("signature", key == null ? "UNVERIFIED" : "VERIFIED");
@@ -98,7 +111,7 @@ public final class SnapshotChecks {
         var files = current.json().getAsJsonArray("files");
         for (var item : files) {
             var file = item.getAsJsonObject();
-            if (local(file))
+            if (ManifestDiff.local(file))
                 objects.add(file.get("sha256").getAsString());
             else
                 external += file.getAsJsonArray("sources").size();
@@ -108,108 +121,12 @@ public final class SnapshotChecks {
                 current.revision(), current.hash(), files.size(), objects.size(), external, remote, checked);
     }
 
-    /// 每条变更按内容、类型、管理策略、Mod 权限和来源分别标记。
-    @NotNullByDefault
-    public record Change(String path, @Unmodifiable List<String> fields,
-                         @Unmodifiable Map<String, Object> before, @Unmodifiable Map<String, Object> after) {
-    }
-
-    /// 差异仅对比上次成功状态。无基线时全部文件为新增，旧版信息为空。
-    @NotNullByDefault
-    public record Diff(String baseline, @Nullable Long previousRevision, @Nullable String previousVersion,
-                       @Nullable String previousLoaderVersion, long revision, String version,
-                       String loaderVersion, @Unmodifiable List<String> metadata,
-                       @Unmodifiable List<String> added, @Unmodifiable List<String> removed,
-                       @Unmodifiable List<Change> changed, long newLocalBytes) {
-    }
-
     /// 默认以最后公开复验成功的版本为准。存储验证目标可使用最新已存储版本。
-    public Diff diff(boolean storageOnly) {
+    public ManifestDiff.Diff diff(boolean storageOnly) {
         if (history.state() == PublicationHistory.State.SYNCED)
-            return compare(history.used(), current, "SYNCED");
+            return ManifestDiff.compare(history.used(), current, "SYNCED");
         @Nullable SignedManifest previous = storageOnly ? history.used() : history.published();
-        return compare(previous, current, previous == null ? "NONE"
+        return ManifestDiff.compare(previous, current, previous == null ? "NONE"
                 : previous == history.published() ? "PUBLISHED" : "STORED");
-    }
-
-    /// 新增托管体积按 SHA-256 去重，不将文件改名或相同对象多次引用计为新上传。
-    static Diff compare(@Nullable SignedManifest previous, SignedManifest current, String baseline) {
-        Map<String, JsonObject> before = index(previous);
-        Map<String, JsonObject> after = index(current);
-        var known = new HashSet<String>();
-        for (var file : before.values())
-            if (local(file))
-                known.add(file.get("sha256").getAsString());
-        List<String> added = new ArrayList<>();
-        List<Change> changed = new ArrayList<>();
-        long bytes = 0;
-        for (var entry : after.entrySet()) {
-            var file = entry.getValue();
-            if (local(file) && known.add(file.get("sha256").getAsString()))
-                bytes = Math.addExact(bytes, file.get("size").getAsLong());
-            @Nullable JsonObject old = before.remove(entry.getKey());
-            if (old == null) {
-                added.add(entry.getKey());
-                continue;
-            }
-            @Unmodifiable List<String> fields = List.of("size", "sha256", "kind", "policy", "required", "modIds", "sources")
-                    .stream().filter(key -> !Objects.equals(old.get(key), file.get(key))).toList();
-            if (!fields.isEmpty())
-                changed.add(new Change(entry.getKey(), fields, values(old, fields), values(file, fields)));
-        }
-        var next = current.json();
-        List<String> metadata = new ArrayList<>();
-        if (previous != null) {
-            for (String key : List.of("name", "version", "changelog"))
-                if (!Objects.equals(previous.json().get(key), next.get(key)))
-                    metadata.add(key);
-            if (!previous.loaderVersion().equals(current.loaderVersion()))
-                metadata.add("game.loader.version");
-        }
-        return new Diff(baseline, previous == null ? null : previous.revision(),
-                previous == null ? null : previous.json().get("version").getAsString(),
-                previous == null ? null : previous.loaderVersion(), current.revision(), next.get("version").getAsString(),
-                current.loaderVersion(), List.copyOf(metadata), List.copyOf(added), List.copyOf(before.keySet()),
-                List.copyOf(changed), bytes);
-    }
-
-    /// 限定为变化的协议字段，不展示无关配置或未校验的扩展字段。
-    private static @Unmodifiable Map<String, Object> values(JsonObject file, List<String> fields) {
-        var values = new LinkedHashMap<String, Object>();
-        for (String field : fields) {
-            if (!file.has(field))
-                continue;
-            if (field.equals("sources")) {
-                var links = new ArrayList<JsonObject>();
-                for (var element : file.getAsJsonArray(field)) {
-                    var source = element.getAsJsonObject();
-                    var link = new JsonObject();
-                    for (String key : List.of("type", "url", "projectId", "versionId", "fileId"))
-                        if (source.has(key))
-                            link.add(key, source.get(key));
-                    links.add(link);
-                }
-                values.put(field, List.copyOf(links));
-            } else {
-                values.put(field, file.get(field).deepCopy());
-            }
-        }
-        return Collections.unmodifiableMap(values);
-    }
-
-    /// 仅对已校验互斥来源的 v1 条目使用。
-    static boolean local(JsonObject file) {
-        return file.getAsJsonArray("sources").get(0).getAsJsonObject().get("type").getAsString().equals("http");
-    }
-
-    /// 文件索引按原路径排序。
-    static Map<String, JsonObject> index(@Nullable SignedManifest manifest) {
-        var result = new TreeMap<String, JsonObject>();
-        if (manifest != null)
-            for (var item : manifest.json().getAsJsonArray("files")) {
-                var file = item.getAsJsonObject();
-                result.put(file.get("path").getAsString(), file);
-            }
-        return result;
     }
 }

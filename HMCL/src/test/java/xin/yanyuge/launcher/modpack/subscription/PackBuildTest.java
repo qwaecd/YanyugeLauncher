@@ -42,6 +42,8 @@ class PackBuildTest {
             assertEquals(!build.equals("release"), probe.getMethod("acceptsDevelopmentKey").invoke(null));
             assertEquals(build.equals("development"), probe.getMethod("customSubscription").invoke(null));
             assertEquals(build.equals("development"), probe.getMethod("authoring").invoke(null));
+            Files.createFile(root.resolve("publisher.pending"));
+            assertEquals(build.equals("development"), probe.getMethod("publisherInterrupted", Path.class).invoke(null, root));
         }
     }
 
@@ -51,6 +53,11 @@ class PackBuildTest {
         /// Confirm the resource was read instead of accepting the launcher's fallback value.
         public static String identity() {
             return JarUtils.getAttribute("yanyuge.build", "missing");
+        }
+
+        /// A publisher marker alone only blocks the development build, even with a shared workspace.
+        public static boolean publisherInterrupted(Path home) {
+            return PackMarkers.inspect(home).pending();
         }
 
         /// Neither production nor an unscoped signature may enter authoring, regardless of the build.

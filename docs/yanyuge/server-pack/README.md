@@ -13,7 +13,7 @@ P9 提交 `95641340f`，后续取消修复 `61e29c525`。已实现[清单模型�
 界面遵循[启动器设计适配规范](../ui-design.md)。默认浅色下，只有 `PackProgress` 创建的任务弹窗和
 `PackSettingsPane` 内的订阅控件加载[整合包局部样式](../../../HMCL/src/main/resources/yanyuge/css/pack.css)。
 地址或公钥校验未通过时，保留文字说明并标出对应字段。编辑后清除旧结果，保存、信任确认和验签规则不变。
-同步上游时检查任务进度条和取消按钮的样式类，并运行 `PackProgressTest` 和 `PackSubscriptionTest`。
+同步上游时检查任务进度条和取消按钮的样式类，并运行 `PackProgressTest`、`PackInstallTest` 和 `PackStartupTest`。
 
 ## 换会话时
 

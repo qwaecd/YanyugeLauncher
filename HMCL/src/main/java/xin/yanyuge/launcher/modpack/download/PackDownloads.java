@@ -18,8 +18,8 @@ import org.jackhuang.hmcl.util.io.UrlResponseInfo;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 import xin.yanyuge.launcher.modpack.manifest.PackManifest.*;
-import xin.yanyuge.launcher.modpack.subscription.PackTrust;
-import xin.yanyuge.launcher.modpack.subscription.PackTrust.Publication;
+import xin.yanyuge.launcher.modpack.publication.PackPublication;
+import xin.yanyuge.launcher.modpack.publication.PublicationVerifier;
 
 import java.io.IOException;
 import java.net.URI;
@@ -42,7 +42,7 @@ public final class PackDownloads {
     private static final String HASH = "SHA-256";
 
     /// Verified source of all entries and the relative URL base.
-    private final Publication publication;
+    private final PackPublication publication;
 
     /// User-selected mirror and retry rules.
     private final DownloadProvider provider;
@@ -53,13 +53,13 @@ public final class PackDownloads {
     /// Lazy exact-version metadata lookup.
     private final PlatformFiles platforms;
 
-    /// Verifies once for the entire batch, including callers that constructed a Publication manually.
-    public PackDownloads(DownloadProvider provider, CacheRepository cache, PackTrust trust, Publication publication) throws IOException {
+    /// Verifies once for the entire batch, including callers that constructed a PackPublication manually.
+    public PackDownloads(DownloadProvider provider, CacheRepository cache, PublicationVerifier trust, PackPublication publication) throws IOException {
         this(provider, cache, trust.reverify(publication), PlatformFiles::lookup);
     }
 
     /// Allows isolated cache and platform fixtures in tests.
-    PackDownloads(DownloadProvider provider, CacheRepository cache, Publication publication, PlatformFiles platforms) {
+    PackDownloads(DownloadProvider provider, CacheRepository cache, PackPublication publication, PlatformFiles platforms) {
         this.provider = provider;
         this.cache = cache;
         this.publication = publication;
@@ -165,7 +165,7 @@ public final class PackDownloads {
 
         /// Direct links precede API lookup. No network failure can synthesize an extra HTTP origin.
         private void download(Path output) throws Exception {
-            IOException exhausted = new IOException("No verified download for " + entry.path());
+            DownloadFailure exhausted = new DownloadFailure(entry.path());
             for (Source source : entry.sources().stream().sorted(Comparator.comparingInt(PackDownloads::priority)).toList()) {
                 checkCancellation();
                 @Nullable URI direct = source instanceof Http http ? publication.directory().resolve(http.url())
@@ -181,14 +181,14 @@ public final class PackDownloads {
                             return;
                     }
                 } catch (IOException | IllegalArgumentException | JsonParseException e) {
-                    exhausted.addSuppressed(new IOException("Platform lookup failed for " + source.getClass().getSimpleName()));
+                    exhausted.platform();
                 }
             }
             throw exhausted;
         }
 
         /// Reuse provider order and per-candidate timeouts. Do not expose query strings in caller diagnostics.
-        private boolean attempt(String url, Path output, IOException exhausted) throws Exception {
+        private boolean attempt(String url, Path output, DownloadFailure exhausted) throws Exception {
             checkCancellation();
             try {
                 if (!allowed(URI.create(url)))
@@ -206,9 +206,7 @@ public final class PackDownloads {
             } catch (IOException | IllegalArgumentException e) {
                 // FetchTask wraps the last candidate's failure with its URL. Keep only the category.
                 if (e instanceof ChecksumMismatchException || e.getCause() instanceof ChecksumMismatchException)
-                    exhausted.addSuppressed(new IOException("Pack checksum mismatch"));
-                else
-                    exhausted.addSuppressed(new IOException("Download failed: " + e.getClass().getSimpleName()));
+                    exhausted.checksum();
                 return false;
             }
         }

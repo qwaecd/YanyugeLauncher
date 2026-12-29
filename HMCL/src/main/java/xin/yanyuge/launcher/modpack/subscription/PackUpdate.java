@@ -8,7 +8,7 @@ import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 import xin.yanyuge.launcher.modpack.download.PackDownloads;
 import xin.yanyuge.launcher.modpack.subscription.PackJournal.Item;
-import xin.yanyuge.launcher.modpack.subscription.PackTrust.Publication;
+import xin.yanyuge.launcher.modpack.publication.PackPublication;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -91,7 +91,7 @@ public final class PackUpdate {
     /// Reject an update or restore while the caller reports an active game.
     private void checkIdle() throws IOException {
         if (running.getAsBoolean())
-            throw new IOException("Pack instance running");
+            throw new PackFailure(PackFailure.Kind.BUSY, "Pack instance running");
     }
 
     /// Complete a previous attempt without any remote calls, planning or general integrity checks.
@@ -105,16 +105,17 @@ public final class PackUpdate {
         try (var storage = new PackStorage(instance)) {
             checkIdle();
             PackGame.checkIdle(storage);
+            PackAuthoring.checkSync(storage);
             PackJournal.recover(storage, instance, trust, checkpoint);
         }
     }
 
     /// Use persisted history, defaulting to P4 semantics for a legacy subscription.
-    public PackPlan plan(Publication target) throws IOException {
+    public PackPlan plan(PackPublication target) throws IOException {
         PackPlanner.checkedRoot(instance);
         var installed = new PackSubscriptions(instance, trust).read().orElseThrow(
                 () -> new IOException("No installed server pack"));
-        return PackPlanner.plan(instance, trust, target, installed.state());
+        return PackPlanner.plan(instance, trust, target, installed);
     }
 
     /// A single-use HMCL task. The lock covers re-planning, all downloads, commit and rollback.
@@ -168,7 +169,7 @@ public final class PackUpdate {
             PackGame.checkIdle(storage);
             PackAuthoring.checkSync(storage);
             if (PackAuthoring.active(instance, requested.installed()))
-                throw new IOException("Instance is being edited");
+                throw new PackFailure(PackFailure.Kind.EDITING, "Instance is being edited");
             admitted = true;
             try {
                 PackJournal.recover(storage, instance, trust, checkpoint);
@@ -176,9 +177,9 @@ public final class PackUpdate {
                 throw new RecoveryException(failure, null);
             }
             if (!requested.equals(plan(requested.target())))
-                throw new IOException("Stale pack plan");
+                throw new PackFailure(PackFailure.Kind.STALE, "Stale pack plan");
             if (!requested.changesLoader() && requested.changes().isEmpty() && requested.installed().equals(requested.target())
-                    && new PackSubscriptions(instance, trust).read().orElseThrow().state().equals(requested.next()))
+                    && requested.previous().equals(requested.next()))
                 return Task.completed(null);
             var original = Objects.requireNonNull(content(storage.root.resolve("modpack.cfg")));
             var journal = PackJournal.create(requested, original);
@@ -260,7 +261,7 @@ public final class PackUpdate {
         public void execute() throws IOException {
             check();
             if (!requested.equals(plan(requested.target())))
-                throw new IOException("Pack changed during download");
+                throw new PackFailure(PackFailure.Kind.STALE, "Pack changed during download");
             Path config = storage.root.resolve("modpack.cfg");
             require(config, journal.original());
             new PackSubscriptions(storage.metadata("scratch/next.cfg", false), trust)
@@ -287,7 +288,7 @@ public final class PackUpdate {
                 journal.metadata().verify(storage, instance, requested.target().manifest().game());
             else if (requested.loader() != null && !requested.loader().equals(
                     PackMetadata.inspect(instance, requested.target().manifest().game())))
-                throw new IOException("Stale instance manifest");
+                throw new PackFailure(PackFailure.Kind.LOADER, "Stale instance manifest");
             new PackSubscriptions(instance, trust).saveInstalled(requested.target(), journal.id(), requested.next());
             checkpoint.reached("committed", -1);
         }

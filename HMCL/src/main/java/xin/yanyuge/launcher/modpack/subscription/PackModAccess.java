@@ -62,7 +62,7 @@ public final class PackModAccess {
     private static PackModAccess load(DefaultGameInstance instance, Collection<LocalModFile> files,
                                       PackSettings settings, @Nullable PackTrust trust) {
         @Nullable PackManifest manifest = null;
-        if (PackAuthoring.interrupted(instance))
+        if (PackMarkers.inspect(instance).publisher())
             return READ_ONLY;
         if (PackSubscriptions.recognizes(instance.getModpackConfigurationFile())) {
             try {

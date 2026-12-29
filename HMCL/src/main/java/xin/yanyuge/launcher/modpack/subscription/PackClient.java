@@ -3,7 +3,7 @@ package xin.yanyuge.launcher.modpack.subscription;
 
 import org.jetbrains.annotations.NotNullByDefault;
 import xin.yanyuge.launcher.MetadataRequest;
-import xin.yanyuge.launcher.modpack.subscription.PackTrust.Publication;
+import xin.yanyuge.launcher.modpack.publication.PackPublication;
 
 import java.io.IOException;
 import java.net.URI;
@@ -33,7 +33,7 @@ public final class PackClient {
     }
 
     /// Fetches a signed snapshot without changing the installed state.
-    public Publication fetch(URI directory) throws IOException, InterruptedException {
+    public PackPublication fetch(URI directory) throws IOException, InterruptedException {
         trust.checkDirectory(directory);
         long deadline = System.nanoTime() + timeout.toNanos();
         byte[] json = HTTP.read(directory.resolve("manifest.json"), PackTrust.MAX_BYTES, deadline);
@@ -42,10 +42,10 @@ public final class PackClient {
     }
 
     /// Always queries the original directory, ignoring current installation defaults.
-    public Publication check(Publication installed) throws IOException, InterruptedException {
-        Publication current = trust.reverify(installed);
-        Publication next = fetch(current.directory());
-        current.checkSuccessor(next);
+    public PackPublication check(PackPublication installed) throws IOException, InterruptedException {
+        PackPublication current = trust.reverify(installed);
+        PackPublication next = fetch(current.directory());
+        PackTrust.checkSuccessor(current, next);
         return next;
     }
 }

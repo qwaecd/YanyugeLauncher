@@ -5,8 +5,9 @@ import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Unmodifiable;
 import xin.yanyuge.launcher.Distribution;
-import xin.yanyuge.launcher.modpack.manifest.PackManifest;
 import xin.yanyuge.launcher.modpack.manifest.PackManifestParser;
+import xin.yanyuge.launcher.modpack.publication.PackPublication;
+import xin.yanyuge.launcher.modpack.publication.PublicationVerifier;
 
 import java.io.IOException;
 import java.net.URI;
@@ -25,7 +26,7 @@ import java.util.Objects;
 
 /// Pack-only trust anchors. Neither the launcher key nor subscription data supplies verification keys.
 @NotNullByDefault
-public final class PackTrust {
+public final class PackTrust implements PublicationVerifier {
     /// Trusted Ed25519 public keys in standard Base64 X.509 SubjectPublicKeyInfo format.
     private static final @Unmodifiable List<String> RELEASE_KEYS = List.of(
             "MCowBQYDK2VwAyEACc+QZu4EUL8QWctZ0OX+3TokUs+wjkOKOOicGKiiwWc=");
@@ -113,10 +114,10 @@ public final class PackTrust {
     }
 
     /// Checks the exact signature before decoding any manifest field, including the pack ID.
-    Publication verify(URI directory, byte @Unmodifiable [] bytes, byte @Unmodifiable [] signature) throws IOException {
+    PackPublication verify(URI directory, byte @Unmodifiable [] bytes, byte @Unmodifiable [] signature) throws IOException {
         checkDirectory(directory);
         if (bytes.length > MAX_BYTES || signature.length != 64)
-            throw new IOException("Invalid publication size");
+            throw new PackFailure(PackFailure.Kind.SIGNATURE, "Invalid publication size");
         try {
             for (Anchor anchor : keys) {
                 if (!anchor.accepts(directory, local))
@@ -127,55 +128,46 @@ public final class PackTrust {
                 verifier.update(bytes);
                 if (verifier.verify(signature)) {
                     String json = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
-                    return new Publication(directory, json, Base64.getEncoder().encodeToString(signature),
+                    return new PackPublication(directory, json, Base64.getEncoder().encodeToString(signature),
                             PackManifestParser.parse(json), anchor.directory() == null ? null
                                     : Base64.getEncoder().encodeToString(anchor.key().getEncoded()));
                 }
             }
         } catch (SignatureException e) {
-            throw new IOException("Invalid server pack signature");
+            throw new PackFailure(PackFailure.Kind.SIGNATURE, "Invalid server pack signature");
         } catch (GeneralSecurityException e) {
             throw new IOException("Pack verifier unavailable", e);
         } catch (IllegalArgumentException e) {
-            throw new IOException("Invalid signed manifest: " + e.getMessage());
+            throw new PackFailure(PackFailure.Kind.FORMAT, "Invalid signed manifest: " + e.getMessage());
         }
-        throw new IOException("Invalid server pack signature");
+        throw new PackFailure(PackFailure.Kind.SIGNATURE, "Invalid server pack signature");
     }
 
     /// Reconstructs from signed data rather than relying on a caller's parsed model or key set.
-    public Publication reverify(Publication candidate) throws IOException {
+    @Override
+    public PackPublication reverify(PackPublication candidate) throws IOException {
         try {
             return verify(candidate.directory(), candidate.json().getBytes(StandardCharsets.UTF_8),
                     Base64.getDecoder().decode(candidate.signature()));
         } catch (IllegalArgumentException e) {
-            throw new IOException("Invalid server pack signature encoding");
+            throw new PackFailure(PackFailure.Kind.SIGNATURE, "Invalid server pack signature encoding");
         }
     }
 
-    /// Verified publication and the original data needed to reverify it on disk.
-    @NotNullByDefault
-    public record Publication(URI directory, String json, String signature, PackManifest manifest,
-                              @Nullable String testKey) {
-        /// Unscoped publications support the normal release rotation set and the isolated test fixtures.
-        public Publication(URI directory, String json, String signature, PackManifest manifest) {
-            this(directory, json, signature, manifest, null);
-        }
-
-        /// Only a new signed revision may change the pin of an updatable loader, in either direction.
-        void checkSuccessor(Publication next) throws IOException {
-            if (!directory.toString().equals(next.directory.toString())
-                    || !Objects.equals(testKey, next.testKey)
-                    || !manifest.id().equals(next.manifest.id()))
-                throw new IOException("Server pack subscription mismatch");
-            var current = manifest.game();
-            var target = next.manifest.game();
-            if (!current.minecraft().equals(target.minecraft()) || current.loader() != target.loader()
-                    || !current.loaderVersion().equals(target.loaderVersion()) && !PackLoader.supported(current.loader()))
-                throw new IOException("Server pack component change unsupported");
-            if (next.manifest.revision() < manifest.revision())
-                throw new IOException("Server pack revision rollback");
-            if (next.manifest.revision() == manifest.revision() && !json.equals(next.json))
-                throw new IOException("Conflicting publication at the installed revision");
-        }
+    /// Only a new signed revision may change the pin of an updatable loader, in either direction.
+    static void checkSuccessor(PackPublication previous, PackPublication next) throws IOException {
+        if (!previous.directory().toString().equals(next.directory().toString())
+                || !Objects.equals(previous.testKey(), next.testKey())
+                || !previous.manifest().id().equals(next.manifest().id()))
+            throw new PackFailure(PackFailure.Kind.BINDING, "Server pack subscription mismatch");
+        var current = previous.manifest().game();
+        var target = next.manifest().game();
+        if (!current.minecraft().equals(target.minecraft()) || current.loader() != target.loader()
+                || !current.loaderVersion().equals(target.loaderVersion()) && !PackLoader.supported(current.loader()))
+            throw new PackFailure(PackFailure.Kind.COMPONENT, "Server pack component change unsupported");
+        if (next.manifest().revision() < previous.manifest().revision())
+            throw new PackFailure(PackFailure.Kind.REVISION, "Server pack revision rollback");
+        if (next.manifest().revision() == previous.manifest().revision() && !previous.json().equals(next.json()))
+            throw new PackFailure(PackFailure.Kind.REVISION, "Conflicting publication at the installed revision");
     }
 }

@@ -50,14 +50,14 @@ public enum PackComponentAccess {
 
     /// Recognition is sufficient to restrict editing. Never trust values from an unsigned local record.
     public static PackComponentAccess read(GameInstance instance) {
-        if (instance instanceof DefaultGameInstance desktop && PackCheck.pending(desktop))
+        if (instance instanceof DefaultGameInstance desktop && PackMarkers.inspect(desktop).pending())
             return READ_ONLY;
         return PackSubscriptions.recognizes(instance.getModpackConfigurationFile()) ? SERVER : PLAYER;
     }
 
     /// Keep potentially large local configuration reads off the FX thread. Only publish editable rows after recognition.
     public static void load(HMCLGameInstance instance, Consumer<PackComponentAccess> display) {
-        if (!instance.isModpack() && !PackCheck.pending(instance)) {
+        if (!instance.isModpack() && !PackMarkers.inspect(instance).pending()) {
             display.accept(PLAYER);
             return;
         }

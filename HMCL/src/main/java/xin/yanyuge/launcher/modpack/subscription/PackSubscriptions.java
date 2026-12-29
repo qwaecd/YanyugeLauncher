@@ -11,7 +11,7 @@ import org.jackhuang.hmcl.modpack.ModpackConfiguration;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 import xin.yanyuge.launcher.modpack.subscription.PackPlan.State;
-import xin.yanyuge.launcher.modpack.subscription.PackTrust.Publication;
+import xin.yanyuge.launcher.modpack.publication.PackPublication;
 
 import java.io.IOException;
 import java.net.URI;
@@ -86,13 +86,13 @@ public final class PackSubscriptions {
     }
 
     /// Empty for absent configuration or another provider. Unreadable state is an error, never a default binding.
-    public Optional<Publication> load() throws IOException {
+    public Optional<PackPublication> load() throws IOException {
         return read().map(Installed::publication);
     }
 
     /// Local history and the publication are read from one atomic file generation.
     @NotNullByDefault
-    record Installed(Publication publication, State state, @Nullable UUID transaction) {
+    record Installed(PackPublication publication, State state, @Nullable UUID transaction) {
     }
 
     /// P4 records lack local history. New records require both state and transaction identity.
@@ -122,7 +122,7 @@ public final class PackSubscriptions {
             JsonObject data = root.getAsJsonObject("manifest");
             URI directory = URI.create(string(data, "directory"));
             byte[] signature = Base64.getDecoder().decode(string(data, "signature"));
-            Publication installed = trust.verify(directory, string(data, "json").getBytes(StandardCharsets.UTF_8), signature);
+            PackPublication installed = trust.verify(directory, string(data, "json").getBytes(StandardCharsets.UTF_8), signature);
             if (!installed.manifest().id().equals(string(data, "id"))
                     || !installed.manifest().name().equals(string(root, "name"))
                     || !installed.manifest().version().equals(string(root, "version")))
@@ -153,17 +153,17 @@ public final class PackSubscriptions {
     }
 
     /// Commits only after the caller has installed the publication. Never adopts a foreign instance.
-    public void saveInstalled(Publication candidate) throws IOException {
+    public void saveInstalled(PackPublication candidate) throws IOException {
         saveInstalled(candidate, null, State.EMPTY);
     }
 
     /// Publish history and the commit decision together, including repairs at the same revision.
-    void saveInstalled(Publication candidate, @Nullable UUID transaction, State state) throws IOException {
-        Publication verified = trust.reverify(candidate);
+    void saveInstalled(PackPublication candidate, @Nullable UUID transaction, State state) throws IOException {
+        PackPublication verified = trust.reverify(candidate);
         synchronized (WRITE_LOCK) {
             Optional<Installed> current = read();
             if (current.isPresent()) {
-                current.get().publication().checkSuccessor(verified);
+                PackTrust.checkSuccessor(current.get().publication(), verified);
                 if (transaction == null && !current.get().publication().manifest().game().equals(verified.manifest().game()))
                     throw new IOException("Loader change requires a transaction");
             } else if (!Files.notExists(file, LinkOption.NOFOLLOW_LINKS))

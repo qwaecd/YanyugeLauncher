@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package xin.yanyuge.launcher.modpack.subscription;
 
+import xin.yanyuge.launcher.modpack.publication.PackPublication;
+
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpServer;
 import org.jackhuang.hmcl.download.DefaultCacheRepository;
@@ -136,7 +138,7 @@ class PublisherInteropTest {
     }
 
     /// The standalone publisher must accept the launcher's real metadata, then leave that installation intact.
-    private static void editInstalledPack(Path root, PackTrust trust, PackTrust.Publication installed) throws Exception {
+    private static void editInstalledPack(Path root, PackTrust trust, PackPublication installed) throws Exception {
         Path folder = Files.createDirectories(root.resolve("versions/Editor"));
         Files.writeString(folder.resolve("Editor.json"), """
                 {"mainClass":"fixture.Main","root":true,"patches":[{"id":"game","version":"1.21.1"},{"id":"neoforge","version":"21.1.233"}]}""");

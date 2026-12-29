@@ -2,7 +2,7 @@ package cn.qwaecd.publisher.source;
 
 import org.jetbrains.annotations.NotNullByDefault;
 
-import cn.qwaecd.publisher.core.ScanPaths;
+import cn.qwaecd.publisher.core.scan.ScanPaths;
 
 import java.io.IOException;
 import java.nio.file.Files;

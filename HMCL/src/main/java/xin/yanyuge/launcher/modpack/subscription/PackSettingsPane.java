@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package xin.yanyuge.launcher.modpack.subscription;
 
+import xin.yanyuge.launcher.MetadataRequest;
+
 import com.jfoenix.controls.JFXTextField;
 import javafx.beans.value.ChangeListener;
 import javafx.beans.value.WeakChangeListener;
@@ -217,12 +219,11 @@ public final class PackSettingsPane extends VBox {
         } catch (HttpTimeoutException e) {
             return text("获取清单或签名超时。", "The manifest or signature request timed out.");
         } catch (IOException e) {
-            String reason = String.valueOf(e.getMessage());
-            if (reason.matches("Server pack HTTP [0-9]{3}"))
-                return text("无法获取清单或签名  ", "Cannot fetch manifest or signature  ") + reason.substring(12);
-            if (reason.startsWith("Invalid signed manifest: "))
+            if (e instanceof MetadataRequest.HttpFailure http)
+                return text("无法获取清单或签名  ", "Cannot fetch manifest or signature  ") + "HTTP " + http.status;
+            if (e instanceof PackFailure failure && failure.kind == PackFailure.Kind.FORMAT)
                 return text("已验签，但清单格式不符合协议。", "Signature verified, but the manifest format is invalid.");
-            if (reason.equals("Invalid server pack signature") || reason.equals("Invalid publication size"))
+            if (e instanceof PackFailure failure && failure.kind == PackFailure.Kind.SIGNATURE)
                 return text("验签失败，请核对 public_url、测试公钥和清单签名。", "Check the public_url, test key and manifest signature.");
             return text("无法读取清单或签名，请检查网络和发布目录。", "Cannot read metadata. Check the network and publication directory.");
         } catch (GeneralSecurityException | IllegalArgumentException e) {

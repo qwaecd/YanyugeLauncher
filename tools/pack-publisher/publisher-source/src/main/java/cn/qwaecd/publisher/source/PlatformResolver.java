@@ -4,8 +4,8 @@ import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Unmodifiable;
 
-import cn.qwaecd.publisher.core.PackSource;
-import cn.qwaecd.publisher.core.ScanPaths;
+import cn.qwaecd.publisher.core.snapshot.PackSource;
+import cn.qwaecd.publisher.core.scan.ScanPaths;
 import cn.qwaecd.publisher.core.SourceResolver;
 import com.google.gson.Gson;
 

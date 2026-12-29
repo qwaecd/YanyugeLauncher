@@ -18,7 +18,7 @@ P5 在工作锁内先检查未完成事务，按完整 URL 读取并复验历史
 
 同一订阅固定包 ID、Minecraft 版本和加载器类型。仅 `neoforge`、`forge`、`fabric` 允许通过 `game.loader_version` 指定不同的精确版本，升级和回退都要使用更高的 `revision`。先发支持换版的启动器及发布工具，再发布换版清单。旧启动器会拒绝将已有实例更新到不同的加载器版本。
 
-历史可以乱序读取。[SignedManifest.compatible](../../../../tools/pack-publisher/publisher-core/src/main/java/cn/qwaecd/publisher/core/SignedManifest.java) 只比较固定身份，构建、发布和事务恢复另行检查序号。验证本地候选时，项目配置仍须精确匹配候选加载器版本。只修改加载器也会生成新清单，`diff` 的 `metadata` 包含 `game.loader.version`，`previousLoaderVersion` 和 `loaderVersion` 给出基线与目标版本。
+历史可以乱序读取。[SignedManifest.compatible](../../../../tools/pack-publisher/publisher-core/src/main/java/cn/qwaecd/publisher/core/snapshot/SignedManifest.java) 只比较固定身份，构建、发布和事务恢复另行检查序号。验证本地候选时，项目配置仍须精确匹配候选加载器版本。只修改加载器也会生成新清单，`diff` 的 `metadata` 包含 `game.loader.version`，`previousLoaderVersion` 和 `loaderVersion` 给出基线与目标版本。
 
 1. 在私有临时目录构建本目标的完整快照。`manifest.json` 包含完整文件集合，`manifest.json.sig` 为独立签名。每个自托管文件原样复制到 `files/sha256/<前两位>/<完整小写摘要>`，来源为 `http` 加该相对路径。相同内容去重，可复用已核验的旧对象。所有本版自托管内容随目录交付，即使远端已存在。只有上传是增量的。
 2. 按协议显式生成嵌套 `game.loader.type/version`，不反射序列化玩家端展开模型。固定字段顺序，文件按目标路径、ID 稳定排序，来源按配置优先级。紧凑 UTF-8，无 BOM、缩进和末尾换行。省略缺省字段，禁止以 null 代替。清单上限 4 MiB。一次生成原始字节用于签名、落盘和比对。
@@ -60,9 +60,9 @@ P5 在工作锁内先检查未完成事务，按完整 URL 读取并复验历史
 | `secrets/storage.toml` | 仅所选连接。COS 凭据按[配置来源](storage.md#cos-凭据来源)取实际值，临时令牌过期后手动更新。CurseForge API Key 不随包交接。`local` 根目录改为项目下 `staging/`，不复制站点 |
 | `.publisher/history/` | 仅所选完整订阅地址的历史清单、签名和发布记录。`SYNCED`、`STORED` 和 `PUBLISHED` 都对应已用序号。新本地站点保留序号和比较基线，不沿用原目标已写入站点的标记 |
 
-[归档实现](../../../../tools/pack-publisher/publisher-core/src/main/java/cn/qwaecd/publisher/core/HandoffArchive.java)使用 `Yanyuge-Pack-Handoff/v1` 标记内外两层 ZIP。`project.bin` 是内层唯一加密条目，依次保存格式标记、文件数及每个文件的项目相对路径、长度和原始字节。导入检查允许的相对路径和重复文件，读取到条目末尾完成认证后再复核配置、密钥和历史。直接导入外层 ZIP 时只取 `project.zip`，不执行其中的 JAR。
+[归档实现](../../../../tools/pack-publisher/publisher-core/src/main/java/cn/qwaecd/publisher/core/handoff/HandoffArchive.java)使用 `Yanyuge-Pack-Handoff/v1` 标记内外两层 ZIP。`project.bin` 是内层唯一加密条目，依次保存格式标记、文件数及每个文件的项目相对路径、长度和原始字节。导入检查允许的相对路径和重复文件，读取到条目末尾完成认证后再复核配置、密钥和历史。直接导入外层 ZIP 时只取 `project.zip`，不执行其中的 JAR。
 
-交接数据含元数据最多 100,000 个文件，原始文件总量上限 64 GiB，单份非输入文件上限 4 MiB。[已验证的历史材料](../../../../tools/pack-publisher/publisher-core/src/main/java/cn/qwaecd/publisher/core/HandoffMaterial.java)合计上限 128 MiB。超限时停止，不截断历史或跳过文件。
+交接数据含元数据最多 100,000 个文件，原始文件总量上限 64 GiB，单份非输入文件上限 4 MiB。[已验证的历史材料](../../../../tools/pack-publisher/publisher-core/src/main/java/cn/qwaecd/publisher/core/handoff/HandoffMaterial.java)合计上限 128 MiB。超限时停止，不截断历史或跳过文件。
 
 ### 接收与复核
 

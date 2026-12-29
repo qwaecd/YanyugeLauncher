@@ -59,7 +59,7 @@ record PackMetadata(String name, Content before, Content after) {
         Path path = file(PackPlanner.checkedRoot(instance), instance);
         @Nullable Content bytes = content(path);
         if (bytes == null || !matchesSnapshot(instance, path))
-            throw new IOException("Stale instance manifest");
+            throw new PackFailure(PackFailure.Kind.LOADER, "Stale instance manifest");
         return new PackPlan.Loader(bytes, PackLoader.installed(instance, expected));
     }
 
@@ -73,11 +73,11 @@ record PackMetadata(String name, Content before, Content after) {
                 repository.refresh();
                 current = repository.getInstance(instance.getId());
                 if (!path.equals(file(PackPlanner.checkedRoot(current), current)) || !matchesSnapshot(current, path))
-                    throw new IOException("Stale instance manifest");
+                    throw new PackFailure(PackFailure.Kind.LOADER, "Stale instance manifest");
             }
             return current;
         } catch (RuntimeException error) {
-            throw new IOException("Stale instance manifest", error);
+            throw new PackFailure(PackFailure.Kind.LOADER, "Stale instance manifest", error);
         }
     }
 
@@ -131,7 +131,7 @@ record PackMetadata(String name, Content before, Content after) {
     void verify(PackStorage storage, DefaultGameInstance instance, Game target) throws IOException {
         require(live(storage, instance), after);
         if (!PackLoader.matches(target, PackLoader.installed(current(instance), target)))
-            throw new IOException("Server pack loader mismatch");
+            throw new PackFailure(PackFailure.Kind.LOADER, "Server pack loader mismatch");
     }
 
     /// Undo only our own replacement. Preserve later player edits and the journal on conflict.
