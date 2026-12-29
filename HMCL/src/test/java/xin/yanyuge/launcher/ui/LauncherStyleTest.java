@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -32,53 +33,89 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 @NotNullByDefault
 class LauncherStyleTest {
     /// Wraps a loaded wallpaper in the same type exposed by HMCL's theme service.
-    private static LauncherBackground wallpaper(Image image) {
+    static LauncherBackground wallpaper(Image image) {
         return new LauncherBackground(new Background(new BackgroundImage(image,
                 BackgroundRepeat.NO_REPEAT, BackgroundRepeat.NO_REPEAT,
                 BackgroundPosition.DEFAULT, BackgroundSize.DEFAULT)), 1);
     }
 
-    /// Only default light mode with the bundled fallback may use the palette.
+    /// The real fallback resource distinguishes an untouched background from an image loaded locally.
+    static LauncherBackground defaultWallpaper() {
+        return wallpaper(FXUtils.newBuiltinImage("/assets/img/wallpapers/" + BuiltinBackground.FALLBACK.id() + ".jpg"));
+    }
+
+    /// Only default light mode with the bundled fallback may use the paper palette.
     @Test
     void followsThemeAndWallpaperChanges() throws Exception {
         assumeTrue(JavaFXLauncher.isStarted());
         CompletableFuture.runAsync(() -> {
             LauncherSettings settings = new LauncherSettings();
             var dark = new SimpleBooleanProperty();
-            var fallback = wallpaper(FXUtils.newBuiltinImage(
-                    "/assets/img/wallpapers/" + BuiltinBackground.FALLBACK.id() + ".jpg"));
+            var fallback = defaultWallpaper();
             var background = new SimpleObjectProperty<>(fallback);
-            var active = LauncherStyle.activeBinding(settings, dark, background);
-            assertTrue(active.get());
+            var label = new Label("Content");
+            var root = new StackPane(label);
+            var scene = new Scene(root);
+            scene.getStylesheets().addAll("/assets/css/blue.css", "/assets/css/root.css");
+            Supplier<Paint> text = () -> {
+                root.applyCss();
+                return label.getTextFill();
+            };
+            Paint upstream = text.get();
+            LauncherStyle.install(root, settings, dark, background);
+            Paint paper = text.get();
+            assertNotEquals(upstream, paper);
 
             settings.getThemeAppearanceOverrides().add(LauncherSettings.THEME_APPEARANCE_BRIGHTNESS_MODE);
-            assertTrue(active.get());
+            assertEquals(paper, text.get());
             dark.set(true);
-            assertFalse(active.get());
+            assertEquals(upstream, text.get());
             dark.set(false);
-            assertTrue(active.get());
+            assertEquals(paper, text.get());
 
             settings.selectedThemeProperty().set(new ThemeReference("example.theme", null));
-            assertFalse(active.get());
+            assertEquals(upstream, text.get());
             settings.selectedThemeProperty().set(null);
-            assertTrue(active.get());
+            assertEquals(paper, text.get());
 
             for (String key : List.of(LauncherSettings.THEME_APPEARANCE_COLOR,
-                    LauncherSettings.THEME_APPEARANCE_COLOR_STYLE, LauncherSettings.THEME_APPEARANCE_BACKGROUND,
-                    LauncherSettings.THEME_APPEARANCE_BACKGROUND_OPACITY,
-                    LauncherSettings.THEME_APPEARANCE_TITLE_BAR_TRANSPARENT,
-                    LauncherSettings.THEME_APPEARANCE_WINDOW_TRANSPARENT)) {
+                    LauncherSettings.THEME_APPEARANCE_COLOR_STYLE,
+                    LauncherSettings.THEME_APPEARANCE_TITLE_BAR_TRANSPARENT)) {
                 settings.getThemeAppearanceOverrides().add(key);
-                assertFalse(active.get(), key);
+                assertEquals(upstream, text.get(), key);
                 settings.getThemeAppearanceOverrides().remove(key);
-                assertTrue(active.get(), key);
+                assertEquals(paper, text.get(), key);
             }
 
             // An automatically discovered local wallpaper has no explicit appearance override.
             background.set(wallpaper(new WritableImage(1, 1)));
-            assertFalse(active.get());
+            assertEquals(upstream, text.get());
             background.set(fallback);
-            assertTrue(active.get());
+            assertEquals(paper, text.get());
+        }, Platform::runLater).get(15, TimeUnit.SECONDS);
+    }
+
+    /// The extra transparency flags migrated from hmcl.json must survive without hiding the paper palette.
+    @Test
+    void honorsMigratedOpacityWithoutResettingPreferences() throws Exception {
+        assumeTrue(JavaFXLauncher.isStarted());
+        CompletableFuture.runAsync(() -> {
+            var settings = new LauncherSettings();
+            settings.windowTransparentProperty().set(true);
+            settings.getThemeAppearanceOverrides().add(LauncherSettings.THEME_APPEARANCE_WINDOW_TRANSPARENT);
+            settings.getThemeAppearanceOverrides().add(LauncherSettings.THEME_APPEARANCE_BACKGROUND);
+            settings.getThemeAppearanceOverrides().add(LauncherSettings.THEME_APPEARANCE_BACKGROUND_OPACITY);
+            String original = settings.toJson();
+            var fallback = defaultWallpaper();
+            var background = new SimpleObjectProperty<>(fallback);
+            var root = new StackPane();
+            LauncherStyle.install(root, settings, new SimpleBooleanProperty(), background);
+            assertTrue(root.getStyleClass().contains("yanyuge-light"));
+            background.set(new LauncherBackground(fallback.background(), 0.45));
+            assertFalse(root.getStyleClass().contains("yanyuge-light"));
+            background.set(fallback);
+            assertTrue(root.getStyleClass().contains("yanyuge-light"));
+            assertEquals(original, settings.toJson());
         }, Platform::runLater).get(15, TimeUnit.SECONDS);
     }
 
@@ -104,8 +141,9 @@ class LauncherStyleTest {
             Paint originalTitle = title.getTextFill();
             Paint originalText = body.getTextFill();
 
-            var active = new SimpleBooleanProperty(true);
-            LauncherStyle.install(root, active);
+            var dark = new SimpleBooleanProperty();
+            var fallback = defaultWallpaper();
+            LauncherStyle.install(root, new LauncherSettings(), dark, new SimpleObjectProperty<>(fallback));
             root.applyCss();
             assertTrue(root.getStyleClass().contains("yanyuge-light"));
             assertNotEquals(originalFrame, frame.getBackground());
@@ -115,7 +153,7 @@ class LauncherStyleTest {
             assertEquals(frame.getBackground(), bar.getBackground());
             assertEquals(upstreamSheets, scene.getStylesheets());
 
-            active.set(false);
+            dark.set(true);
             root.applyCss();
             assertFalse(root.getStyleClass().contains("yanyuge-light"));
             assertEquals(originalFrame, frame.getBackground());

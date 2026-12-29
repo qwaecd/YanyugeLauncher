@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package xin.yanyuge.launcher.ui;
 
-import javafx.beans.binding.Bindings;
-import javafx.beans.binding.BooleanBinding;
 import javafx.beans.value.ObservableBooleanValue;
 import javafx.beans.value.ObservableValue;
+import javafx.css.PseudoClass;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.layout.BackgroundImage;
+import org.jackhuang.hmcl.setting.BackgroundType;
 import org.jackhuang.hmcl.setting.LauncherSettings;
 import org.jackhuang.hmcl.setting.SettingsManager;
 import org.jackhuang.hmcl.theme.BuiltinBackground;
@@ -21,61 +21,66 @@ import org.jetbrains.annotations.Unmodifiable;
 import java.net.URL;
 import java.util.List;
 
-/// Coordinates the main window's light palette without changing the user's HMCL settings.
+/// Chooses a main window palette and background without changing the home layout or HMCL settings.
 @NotNullByDefault
 public final class LauncherStyle {
-    /// Scopes the shared palette and downstream page styles to the active main window.
-    private static final String STYLE_CLASS = "yanyuge-light";
+    /// Applies the paper palette to the default light main window.
+    private static final String LIGHT = "yanyuge-light";
+
+    /// Resolves the home colors from HMCL when the user supplies the palette.
+    private static final String THEMED = "yanyuge-themed";
+
+    /// Show the existing HMCL background layer in place of the bundled lake.
+    private static final PseudoClass WALLPAPER = PseudoClass.getPseudoClass("yyg-wallpaper");
 
     /// Prevents instantiation.
     private LauncherStyle() {
     }
 
-    /// Initializes the live binding only when the running launcher needs it.
-    @NotNullByDefault
-    private static final class Current {
-        /// Shared by the main window and controls that also change their artwork.
-        private static final BooleanBinding ACTIVE = activeBinding(
-                SettingsManager.settings(), Themes.darkModeProperty(), Themes.backgroundProperty());
-    }
-
-    /// Returns whether the current appearance permits the launcher palette.
-    public static ObservableBooleanValue activeProperty() {
-        return Current.ACTIVE;
-    }
-
     /// Attaches the palette to the main root, leaving HMCL's bound scene stylesheets intact.
     public static void install(Scene scene) {
-        install(scene.getRoot(), activeProperty());
+        install(scene.getRoot(), SettingsManager.settings(), Themes.darkModeProperty(), Themes.backgroundProperty());
     }
 
-    /// Keeps the listener alive for the lifetime of this root, including stage reattachment.
-    static void install(Parent root, ObservableBooleanValue active) {
+    /// Observe the effective background as well as preferences because local images may load later.
+    static void install(Parent root, LauncherSettings settings, ObservableBooleanValue dark,
+                        ObservableValue<LauncherBackground> background) {
         root.getStylesheets().add("/yanyuge/css/launcher.css");
-        root.getProperties().put(LauncherStyle.class, FXUtils.onWeakChangeAndOperate(active, enabled -> {
-            if (enabled) {
-                root.getStyleClass().add(STYLE_CLASS);
-            } else {
-                root.getStyleClass().remove(STYLE_CLASS);
+        var overrides = settings.getThemeAppearanceOverrides();
+        root.getProperties().put(LauncherStyle.class, FXUtils.observeWeak(() -> {
+            // Both legacy migration and choosing "Default" can leave a background override.
+            boolean customSource = overrides.contains(LauncherSettings.THEME_APPEARANCE_BACKGROUND)
+                    && settings.backgroundTypeProperty().get() != BackgroundType.DEFAULT;
+            boolean wallpaper = customSource || !isDefaultWallpaper(background.getValue());
+            boolean paper = !dark.get() && !wallpaper
+                    && LauncherSettings.DEFAULT_THEME_REFERENCE.equals(settings.getSelectedThemeOrDefault())
+                    && overrides.stream().allMatch(LauncherStyle::allowsPaper);
+
+            String palette = paper ? LIGHT : THEMED;
+            if (!root.getStyleClass().contains(palette)) {
+                root.getStyleClass().remove(paper ? THEMED : LIGHT);
+                root.getStyleClass().add(palette);
             }
-        }));
+            root.pseudoClassStateChanged(WALLPAPER, wallpaper);
+        }, dark, settings.selectedThemeProperty(), overrides, settings.backgroundTypeProperty(), background));
     }
 
-    /// Respects HMCL's effective brightness, explicit appearance overrides and implicit local wallpapers.
-    static BooleanBinding activeBinding(LauncherSettings settings, ObservableBooleanValue dark,
-                                        ObservableValue<LauncherBackground> background) {
-        return Bindings.createBooleanBinding(() -> !dark.get()
-                        && LauncherSettings.DEFAULT_THEME_REFERENCE.equals(settings.getSelectedThemeOrDefault())
-                        && settings.getThemeAppearanceOverrides().stream()
-                                .allMatch(LauncherSettings.THEME_APPEARANCE_BRIGHTNESS_MODE::equals)
-                        && isDefaultWallpaper(background.getValue()),
-                dark, settings.selectedThemeProperty(), settings.getThemeAppearanceOverrides(), background);
+    /// Background and opacity are checked against the rendered wallpaper. The window transparency
+    /// flag added by legacy HMCL migration does not change the appearance of an opaque background.
+    private static boolean allowsPaper(String key) {
+        return switch (key) {
+            case LauncherSettings.THEME_APPEARANCE_BRIGHTNESS_MODE,
+                 LauncherSettings.THEME_APPEARANCE_WINDOW_TRANSPARENT,
+                 LauncherSettings.THEME_APPEARANCE_BACKGROUND,
+                 LauncherSettings.THEME_APPEARANCE_BACKGROUND_OPACITY -> true;
+            default -> false;
+        };
     }
 
-    /// HMCL also checks local wallpaper files in its default mode. Only cover the bundled fallback.
+    /// HMCL also checks local wallpaper files in its default mode. Only cover the opaque bundled fallback.
     private static boolean isDefaultWallpaper(LauncherBackground background) {
         @Unmodifiable List<BackgroundImage> images = background.background().getImages();
-        if (images.size() != 1)
+        if (background.opacity() < 1 || images.size() != 1)
             return false;
         @Nullable URL fallback = LauncherStyle.class.getResource(
                 "/assets/img/wallpapers/" + BuiltinBackground.FALLBACK.id() + ".jpg");

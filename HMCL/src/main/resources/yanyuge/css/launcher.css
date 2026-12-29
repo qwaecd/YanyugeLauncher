@@ -65,6 +65,15 @@
     -jfx-switch-primary: -yyg-accent;
 }
 
+/* Keep the default HMCL photo from peeking through beside the lake. */
+.yanyuge-themed RootPage {
+    -fx-background-color: -monet-surface-container;
+}
+
+.yanyuge-themed:yyg-wallpaper RootPage {
+    -fx-background-color: null;
+}
+
 /* The home sidebar keeps its original navigation items and density. */
 .yanyuge-light RootPage > .gray-background {
     -fx-background-color: -yyg-hairline, -yyg-dialog;

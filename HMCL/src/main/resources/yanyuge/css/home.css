@@ -1,7 +1,46 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL */
 
-.yanyuge-light .yyg-home {
+/* Only the home consumes these colors. HMCL continues to style the rest of the window. */
+.yanyuge-themed .yyg-home {
+    -yyg-paper: -monet-surface-container;
+    -yyg-ink: -monet-on-surface;
+    -yyg-muted: -monet-on-surface-variant;
+    -yyg-surface: -monet-surface;
+    -yyg-input: -monet-surface-container-low;
+    -yyg-option-selected: -monet-surface-container-high;
+    -yyg-disabled-bg: -monet-surface-container-highest;
+    -yyg-border: -monet-outline;
+    -yyg-hairline: -monet-outline-variant;
+    -yyg-accent: #E43B21;
+}
+
+.yyg-home {
     -fx-background-color: -yyg-paper;
+}
+
+/* Let HMCL render the chosen wallpaper and opacity once, behind the unchanged home. */
+.yanyuge-themed:yyg-wallpaper .yyg-home {
+    -fx-background-color: null;
+}
+
+.yanyuge-themed:yyg-wallpaper .yyg-home .yyg-landscape {
+    -fx-opacity: 0;
+}
+
+.yanyuge-themed:yyg-wallpaper .yyg-home .yyg-actions {
+    -fx-background-color: -monet-surface-transparent-80;
+    -fx-background-insets: -8 -10 -8 -10;
+    -fx-background-radius: 5;
+}
+
+/* Keep the original black G2 legible without recoloring the asset or shifting the layout. */
+.yanyuge-themed .yyg-home .yyg-wordmark {
+    -fx-background-color: #F8F4EE, #F8F4EE;
+    -fx-background-insets: -6 -10 -2 -6, -2 -6 -6 -10;
+}
+
+.yyg-home .yyg-wordmark .label {
+    -fx-text-fill: #1F1C19;
 }
 
 .yyg-home .yyg-actions,

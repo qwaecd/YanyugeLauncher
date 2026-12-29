@@ -402,6 +402,11 @@ public final class GameDirectoryManager {
         return null;
     }
 
+    /// Report the owning settings file without exposing its path. Migrated workspace paths can be absolute.
+    public static boolean isUserGameDirectory(GameDirectory gameDirectory) {
+        return findGameDirectoryStore(gameDirectory) == userGameDirectories();
+    }
+
     /// Returns the store currently containing the game directory, or throws when it is detached.
     private static GameDirectories requireGameDirectoryStore(GameDirectory gameDirectory) {
         @Nullable GameDirectories gameDirectories = findGameDirectoryStore(gameDirectory);

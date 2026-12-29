@@ -40,7 +40,7 @@ FX 线程读取继承设置、显示任务和纯文本弹窗。工作线程识�
 
 | 已有入口 | 当前行为及后续使用方式 |
 |---|---|
-| [MainPage.launchNoGame](../../../HMCL/src/main/java/org/jackhuang/hmcl/ui/main/MainPage.java) | 首页没有当前游戏时选择受支持的最新正式版原版游戏，安装、选中并启动。P4 在此区分仓库确实为空与尚未选中实例。 |
+| [MainPage](../../../HMCL/src/main/java/org/jackhuang/hmcl/ui/main/MainPage.java) | 基线的 launchNoGame 安装并启动最新受支持的正式版原版游戏。下游将首页和侧栏实例入口交给 PackLaunch。 |
 | [Instances.launch](../../../HMCL/src/main/java/org/jackhuang/hmcl/ui/instances/Instances.java) | 空参数另有下载引导。保留正常实例选择、账号与启动流程。 |
 | [LauncherHelper](../../../HMCL/src/main/java/org/jackhuang/hmcl/game/LauncherHelper.java) | 依赖阶段先判断继承后的 notCheckGame，再按配置类型调用 Provider 补全。启动信息和 Java 已提前解析，因此此处不升级游戏组件。 |
 | [ModpackHelper](../../../HMCL/src/main/java/org/jackhuang/hmcl/game/ModpackHelper.java) | 参考 Provider 注册和分派。优先通过自有类型接入，避免修改现有 Server 语义。 |
@@ -52,9 +52,11 @@ FX 线程读取继承设置、显示任务和纯文本弹窗。工作线程识�
 
 ## P4 首装接入
 
-- 首页空实例入口与切换菜单的安装项委托 [PackLaunch](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackLaunch.java)。等待首次已加载快照，按全仓库数量判空。已有实例但未选择时打开原选择菜单。开发构建额外提供测试安装入口。已验签测试实例可用 [PackAuthoring](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackAuthoring.java) 把文件同步交给发布工具，仍由启动器独占组件和订阅记录。
+- 首页、侧栏实例快捷项和切换菜单的安装项共用 [PackLaunch](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackLaunch.java)。等待扫描时只跟随原仓库，再次检查选中项和最新快照。已选实例保留启动和管理操作。未选中时，[HomeInstances](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/HomeInstances.java) 按 HMCL 菜单的隐藏标记统计可见项，无可见项才提供首装。菜单的显式安装允许另装一份。参见[入口与排查](installation.md#选择入口)。
+- 开发构建额外提供测试安装入口。已验签测试实例可用 [PackAuthoring](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackAuthoring.java) 把文件同步交给发布工具，仍由启动器独占组件和订阅记录。
 - [PackInstall](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackInstall.java) 使用 PackClient.fetch 获取一次发布，复用选中仓库的 DownloadProvider、CacheRepository 和 HMCL 任务进度。DefaultGameBuilder 会在组件成功时提交快照，故交给 [PackWorkspace](../../../HMCL/src/main/java/xin/yanyuge/launcher/modpack/subscription/PackWorkspace.java) 私有仓库，仅把实例根重定向到游戏目录下随机临时目录，保留共享库与资源路径。整个过程中使用最终实例 ID。
-- 全部 stage 任务成功后逐个复核摘要、长度和实际父目录，拒绝链接、目录连接、已有文件、动态实例 JSON/JAR 和 modpack.cfg 冲突。最后调用 saveInstalled，再将完整实例目录无覆盖移入 versions，清理本次暂存区。刷新后按 ID 选中，直接调用 Instances.launch。未改变 HMCLCore、LauncherHelper 或原 Server Provider。
+- 全部 stage 任务成功后逐个复核摘要、长度和实际父目录，拒绝链接、目录连接、已有文件、动态实例 JSON/JAR 和 modpack.cfg 冲突。最后调用 saveInstalled，再将完整实例目录无覆盖移入 versions，清理本次暂存区。刷新后按 ID 选中，直接调用 Instances.launch。
+- HMCLCore 的 DefaultGameRepository 在 JavaFX 发布完整扫描结果的回调内设置已加载状态。后台完成扫描到界面收到列表之间，旧的初始空列表仍处于加载中。草稿提交不改变加载状态。切换目录时未完成的点击不会在其他目录触发安装。
 - 临时目录与 versions 必须可直接移动目录。首装没有跨进程锁或断电恢复，异常退出可能留下 versions 之外的临时目录。不自动清理其他运行留下的数据。首次交接通过 Instances.launch 注入一次性标记，跳过重复请求。
 
 ## P3 已实现的下载适配

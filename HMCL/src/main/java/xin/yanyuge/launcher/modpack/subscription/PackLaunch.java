@@ -21,10 +21,12 @@ import org.jetbrains.annotations.Nullable;
 import xin.yanyuge.launcher.Distribution;
 
 import java.security.GeneralSecurityException;
+import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 
+import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 import static xin.yanyuge.launcher.Distribution.text;
 
 /// Home-page first installation. All decisions and UI callbacks run on the FX thread.
@@ -41,34 +43,134 @@ public final class PackLaunch {
         return text("安装服务器整合包", "Install server pack");
     }
 
-    /// A manual installation may coexist with any selection. Automatic installation requires an empty snapshot.
-    public void start(boolean manual, Runnable choose) {
-        start(manual, false, choose);
+    /// The control that initiated the request. Only the two menu items force an additional install.
+    @NotNullByDefault
+    public enum Entry {
+        /// Main launch button, including its keyboard shortcut.
+        HOME,
+        /// Instance shortcut on the left.
+        SIDEBAR,
+        /// Separate instance list button, even when there are no instances.
+        INSTANCE_LIST,
+        /// Right-click on the main button or its arrow, including an empty menu with install actions.
+        SECONDARY,
+        /// Explicit install from the production subscription.
+        MENU,
+        /// Explicit install from the development subscription.
+        TEST_MENU
     }
 
-    /// A separate manual route never substitutes the production directory for missing test settings.
-    public void startTest() {
-        if (Distribution.DEVELOPMENT)
-            start(true, true, () -> {});
+    /// A decision taken from one repository snapshot, before any UI effects.
+    @NotNullByDefault
+    enum Action {
+        /// Wait until the selected repository publishes its first loaded snapshot.
+        WAIT,
+        /// Launch the selected instance.
+        LAUNCH,
+        /// Open settings for the selected instance.
+        MANAGE,
+        /// Show the home popup containing visible instances.
+        CHOOSE,
+        /// Open the full instance list from the sidebar.
+        LIST,
+        /// Install alongside any existing instances.
+        INSTALL
     }
 
-    /// Share the repository load and double-click guard across both menu actions.
-    private void start(boolean manual, boolean test, Runnable choose) {
-        if (pending) {
+    /// Only fixed results can be submitted to the install log, including on error paths.
+    @NotNullByDefault
+    private enum Outcome {
+        /// Another click is already waiting or installing.
+        BUSY,
+        /// The user switched repositories during the initial scan.
+        DIRECTORY_CHANGED,
+        /// The test subscription editor is required first.
+        CONFIGURE,
+        /// The workspace cannot save the required test key.
+        READ_ONLY,
+        /// The confirmation no longer refers to the current settings.
+        SETTINGS_CHANGED,
+        /// The user declined the confirmation or cancelled installation.
+        CANCELLED,
+        /// The subscription address or key is invalid.
+        INVALID_SETTINGS,
+        /// The task failed before publishing an instance.
+        INSTALL_FAILED,
+        /// A published instance could not be loaded for launch.
+        REFRESH_FAILED,
+        /// Control passed to the normal launcher, which handles login and game startup.
+        LAUNCH_HANDOFF;
+
+        /// Keep UI messages, exception text and configuration values out of diagnostics.
+        void log(Entry entry) {
+            LOG.info("[ServerPack] entry=" + entry.name() + " result=" + name());
+        }
+    }
+
+    /// Opens the existing instance menu anchored to the home controls.
+    private final Runnable choose;
+
+    /// The home and sidebar share this coordinator and its pending installation guard.
+    public PackLaunch(Runnable choose) {
+        this.choose = choose;
+    }
+
+    /// Explicit installs are independent of selection. Never substitute another instance for a hidden selection.
+    static Action route(Entry entry, HomeInstances instances, boolean selected) {
+        if (entry == Entry.INSTANCE_LIST)
+            return Action.LIST;
+        if (entry == Entry.SECONDARY)
+            return Action.CHOOSE;
+        boolean manual = entry == Entry.MENU || entry == Entry.TEST_MENU;
+        if (!manual && selected)
+            return entry == Entry.SIDEBAR ? Action.MANAGE : Action.LAUNCH;
+        if (!instances.loaded())
+            return Action.WAIT;
+        if (manual || instances.offersInstall())
+            return Action.INSTALL;
+        return entry == Entry.SIDEBAR ? Action.LIST : Action.CHOOSE;
+    }
+
+    /// Restrict diagnostics to closed categories and counts. Never serialize a directory, instance or exception.
+    static String diagnostic(Entry entry, boolean userDirectory, HomeInstances instances, boolean selected, Action action) {
+        return "[ServerPack] entry=" + entry.name() + " directory=" + (userDirectory ? "USER" : "WORKSPACE")
+                + " loaded=" + instances.loaded() + " total=" + instances.total() + " visible=" + instances.visible()
+                + " selected=" + selected + " action=" + action.name();
+    }
+
+    /// Wait for the original directory, then make the decision using the latest snapshot and selection.
+    public void start(Entry entry) {
+        if (entry == Entry.TEST_MENU && !Distribution.DEVELOPMENT)
+            return;
+        var repository = GameDirectoryManager.getSelectedRepository();
+        @Nullable HMCLGameInstance selected = repository.getSelectedInstance();
+        var instances = HomeInstances.from(repository.getSnapshot());
+        var action = route(entry, instances, selected != null);
+        if (pending && (action == Action.INSTALL || action == Action.WAIT)) {
+            Outcome.BUSY.log(entry);
             if (installing != null && installing.isCancelled())
                 Controllers.showToast(text("上次安装正在清理，请稍后重试。", "Installation cleanup is still in progress. Please retry shortly."));
             return;
         }
-        pending = true;
-        var repository = GameDirectoryManager.getSelectedRepository();
-        afterLoad(repository, () -> {
-            pending = false;
-            if (GameDirectoryManager.getSelectedRepository() != repository)
-                return;
-            @Nullable HMCLGameInstance selected = repository.getSelectedInstance();
-            route(manual, repository.getSnapshot().getInstanceCount(), selected,
-                    Instances::launch, choose, () -> install(repository, manual, test, () -> start(manual, test, choose)));
-        });
+        boolean userDirectory = GameDirectoryManager.isUserGameDirectory(repository.getGameDirectory());
+        LOG.info(diagnostic(entry, userDirectory, instances, selected != null, action));
+        switch (action) {
+            case WAIT -> {
+                pending = true;
+                afterLoad(repository, () -> {
+                    pending = false;
+                    if (GameDirectoryManager.getSelectedRepository() == repository)
+                        start(entry);
+                    else
+                        Outcome.DIRECTORY_CHANGED.log(entry);
+                });
+            }
+            case LAUNCH -> Instances.launch(selected);
+            case MANAGE -> Instances.modifyGameSettings(Objects.requireNonNull(selected));
+            case CHOOSE -> choose.run();
+            case LIST -> Controllers.navigate(Controllers.getGameListPage());
+            case INSTALL -> install(repository, entry);
+        }
     }
 
     /// Observe only the first loaded snapshot. No extra refresh races the directory manager.
@@ -90,23 +192,14 @@ public final class PackLaunch {
         });
     }
 
-    /// Existing instances go straight to normal selection or launch, regardless of integrity settings.
-    static <T> void route(boolean manual, int count, @Nullable T selected, Consumer<T> launch,
-                          Runnable choose, Runnable install) {
-        if (!manual && selected != null)
-            launch.accept(selected);
-        else if (!manual && count > 0)
-            choose.run();
-        else
-            install.run();
-    }
-
     /// Resolve the first-install choice once. A shared workspace cannot silently start a test pack.
-    private void install(HMCLGameRepository repository, boolean manual, boolean test, Runnable retry) {
+    private void install(HMCLGameRepository repository, Entry entry) {
+        Runnable retry = () -> start(entry);
         try {
-            var settings = manual && !test ? PackSettings.DEFAULT : PackSettings.firstInstall();
+            var settings = entry == Entry.MENU ? PackSettings.DEFAULT : PackSettings.firstInstall();
             @Nullable PackSettings.Subscription source = settings.custom();
-            if (test && source == null) {
+            if (entry == Entry.TEST_MENU && source == null) {
+                Outcome.CONFIGURE.log(entry);
                 configureTest(repository);
                 return;
             }
@@ -114,10 +207,11 @@ public final class PackLaunch {
                 if (!Distribution.PACK_ROOT.endsWith("/"))
                     throw new GeneralSecurityException("Missing pack root");
                 var installer = new PackInstall(repository.getDependency(), PackTrust.production());
-                show(repository, installer, installer.install(PackSettings.MAIN), retry);
+                show(entry, repository, installer, installer.install(PackSettings.MAIN));
                 return;
             }
             if (!SettingsManager.settings().isSavable() && !settings.approved().contains(source)) {
+                Outcome.READ_ONLY.log(entry);
                 failed(text("工作区只读，无法保存新的测试订阅公钥。", "This workspace cannot save a new test key."), retry);
                 return;
             }
@@ -129,13 +223,19 @@ public final class PackLaunch {
             Controllers.dialog(new MessageDialogPane.Builder(message, text("安装测试整合包", "Install test pack"), MessageDialogPane.MessageType.WARNING)
                     .plainText().addAction(text("安装测试包", "Install test pack"), () -> {
                         pending = false;
-                        if (GameDirectoryManager.getSelectedRepository() != repository || !settings.equals(PackSettings.current()))
+                        if (GameDirectoryManager.getSelectedRepository() != repository || !settings.equals(PackSettings.current())) {
+                            Outcome.SETTINGS_CHANGED.log(entry);
                             return;
+                        }
                         SettingsManager.settings().developmentPacksProperty().set(settings.approve(source));
                         var installer = new PackInstall(repository.getDependency(), trust);
-                        show(repository, installer, installer.install(source.uri()), retry);
-                    }).addCancel(() -> pending = false).build());
+                        show(entry, repository, installer, installer.install(source.uri()));
+                    }).addCancel(() -> {
+                        pending = false;
+                        Outcome.CANCELLED.log(entry);
+                    }).build());
         } catch (GeneralSecurityException | IllegalArgumentException e) {
+            Outcome.INVALID_SETTINGS.log(entry);
             failed(Distribution.DEVELOPMENT
                     ? text("整合包地址或公钥无效，请检查启动器设置。", "Check the pack address and key in launcher settings.")
                     : text("发行版尚未正确配置整合包地址或公钥。", "Invalid or missing pack address or release key."), retry);
@@ -149,7 +249,7 @@ public final class PackLaunch {
             dialog.fireEvent(new DialogCloseEvent());
             Platform.runLater(() -> {
                 if (GameDirectoryManager.getSelectedRepository() == repository)
-                    startTest();
+                    start(Entry.TEST_MENU);
             });
         });
         editor.setPrefWidth(500);
@@ -162,7 +262,7 @@ public final class PackLaunch {
     }
 
     /// Refresh failures retry only the already published ID, never install a second copy.
-    private void show(HMCLGameRepository repository, PackInstall installer, Task<GameInstanceID> task, Runnable retry) {
+    private void show(Entry entry, HMCLGameRepository repository, PackInstall installer, Task<GameInstanceID> task) {
         pending = true;
         Task<?> progress = task.thenComposeAsync(id -> refresh(repository, installer, id, Schedulers.javafx(), instance -> {
             if (installing == null || installing.isCancelled())
@@ -170,6 +270,7 @@ public final class PackLaunch {
             var game = (HMCLGameInstance) instance;
             game.enableIsolation();
             repository.setSelectedInstance(game);
+            Outcome.LAUNCH_HANDOFF.log(entry);
             Instances.launch(game, LauncherHelper::markServerPackInstalled);
         }));
         var executor = progress.executor();
@@ -178,14 +279,21 @@ public final class PackLaunch {
         new PackProgress(executor).show(title()).thenAcceptAsync(success -> {
             installing = null;
             pending = false;
-            if (Controllers.isStopped() || success || executor.isCancelled() || executor.getException() instanceof CancellationException)
+            if (Controllers.isStopped() || success)
                 return;
+            if (executor.isCancelled() || executor.getException() instanceof CancellationException) {
+                Outcome.CANCELLED.log(entry);
+                return;
+            }
             @Nullable GameInstanceID installed = task.getResult();
-            if (installed == null)
-                failed(installer.failure(), retry);
-            else
+            if (installed == null) {
+                Outcome.INSTALL_FAILED.log(entry);
+                failed(installer.failure(), () -> start(entry));
+            } else {
+                Outcome.REFRESH_FAILED.log(entry);
                 failed(text("整合包已安装，无法加载实例。", "The pack was installed but could not be loaded."),
-                        () -> show(repository, installer, Task.completed(installed), retry));
+                        () -> show(entry, repository, installer, Task.completed(installed)));
+            }
         }, Schedulers.javafx());
     }
 

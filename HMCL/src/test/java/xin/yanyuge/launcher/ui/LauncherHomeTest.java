@@ -9,13 +9,22 @@ import javafx.beans.property.SimpleObjectProperty;
 import javafx.scene.Scene;
 import javafx.scene.control.Label;
 import javafx.scene.image.ImageView;
+import javafx.scene.image.WritableImage;
+import javafx.scene.layout.Background;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.StackPane;
+import javafx.scene.paint.Color;
 import javafx.stage.Stage;
 import org.jackhuang.hmcl.JavaFXLauncher;
+import org.jackhuang.hmcl.setting.BackgroundType;
+import org.jackhuang.hmcl.setting.LauncherSettings;
+import org.jackhuang.hmcl.theme.LauncherBackground;
+import org.jackhuang.hmcl.ui.construct.AdvancedListItem;
 import org.jackhuang.hmcl.ui.instances.GameListPopupMenu;
 import org.jetbrains.annotations.NotNullByDefault;
+import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import xin.yanyuge.launcher.modpack.subscription.HomeInstances;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -28,17 +37,44 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 /// Exercises the real JavaFX layout with simulated repository state and no user data.
 @NotNullByDefault
 class LauncherHomeTest {
-    /// A scan or a repository with no selected game must not look like an automatic first install.
+    /// No selection can mean a pending scan, a choice of visible rows or an install.
     @Test
     void emptyRequiresACompletedScan() {
-        var loading = LauncherHome.describe(false, 0, null);
-        var empty = LauncherHome.describe(true, 0, null);
-        var choose = LauncherHome.describe(true, 1, null);
-        assertFalse(loading.empty());
-        assertTrue(empty.empty());
-        assertFalse(choose.empty());
+        var loading = LauncherHome.describe(new HomeInstances(false, 0, 0), null);
+        var empty = LauncherHome.describe(new HomeInstances(true, 0, 0), null);
+        var choose = LauncherHome.describe(new HomeInstances(true, 1, 1), null);
+        var hidden = new HomeInstances(true, 1, 0);
+        var unselected = LauncherHome.describe(hidden, null);
+        assertEquals(empty.action(), unselected.action());
+        assertNotEquals(empty.caption(), unselected.caption());
+        assertTrue(unselected.offersInstall());
+        assertFalse(LauncherHome.describe(hidden, "Selected").offersInstall());
+        assertFalse(loading.offersInstall());
+        assertTrue(empty.offersInstall());
+        assertFalse(choose.offersInstall());
         assertNotEquals(loading.action(), empty.action());
         assertNotEquals(choose.action(), empty.action());
+    }
+
+    /// The sidebar can stay unselected while a scan finishes or the user switches directories.
+    @Test
+    void unselectedShortcutFollowsTheRepository() throws Exception {
+        assumeTrue(JavaFXLauncher.isStarted());
+        CompletableFuture.runAsync(() -> {
+            var item = new AdvancedListItem();
+            var state = new SimpleObjectProperty<>(new HomeInstances(false, 0, 0));
+            LauncherHome.bindUnselected(item, state);
+            assertEquals(LauncherHome.describe(state.get(), null).detail(), item.getSubtitle());
+            state.set(new HomeInstances(true, 0, 0));
+            String install = LauncherHome.describe(state.get(), null).action();
+            String empty = item.getTitle();
+            assertEquals(install, item.getSubtitle());
+            state.set(new HomeInstances(true, 2, 1));
+            assertNotEquals(install, item.getSubtitle());
+            state.set(new HomeInstances(true, 1, 0));
+            assertNotEquals(empty, item.getTitle());
+            assertEquals(install, item.getSubtitle());
+        }, Platform::runLater).get(15, TimeUnit.SECONDS);
     }
 
     /// The home popup offers manual installation even with no visible rows. Other callers get only the list.
@@ -75,10 +111,60 @@ class LauncherHomeTest {
         }, Platform::runLater).get(15, TimeUnit.SECONDS);
     }
 
-    /// At minimum width the instance name yields space to the launch target. Returning to
-    /// HMCL's layout must restore exactly the same controls and their original handlers.
+    /// A locally discovered wallpaper must show through the home, with legible controls in the same place.
     @Test
-    void restoresControlsAfterThemeChanges() throws Exception {
+    void showsPlayerBackgroundBehindTheSameControls() throws Exception {
+        assumeTrue(JavaFXLauncher.isStarted());
+        CompletableFuture.runAsync(() -> {
+            var launch = new JFXButton();
+            var menu = new JFXButton();
+            var actions = new HBox(launch, menu);
+            var update = new StackPane();
+            var page = new StackPane(actions, update);
+            var root = new StackPane(page);
+            var scene = new Scene(root, 560, 410);
+            scene.getStylesheets().addAll("/assets/css/blue.css", "/assets/css/root.css");
+            // An opaque test color stands in for the wallpaper rendered behind MainPage by HMCL.
+            root.setStyle("-fx-background-color: magenta;");
+            var local = LauncherStyleTest.wallpaper(new WritableImage(1, 1));
+            var background = new SimpleObjectProperty<>(local);
+            var dark = new SimpleBooleanProperty(true);
+            var settings = new LauncherSettings();
+            LauncherStyle.install(root, settings, dark, background);
+            var status = new SimpleObjectProperty<>(LauncherHome.describe(new HomeInstances(true, 1, 1), "Minecraft"));
+            new LauncherHome(actions, launch, menu).bind(page, status, null, update);
+            root.applyCss();
+            root.layout();
+            var bounds = launch.localToScene(launch.getBoundsInLocal());
+            assertEquals(Color.MAGENTA, scene.snapshot(null).getPixelReader().getColor(280, 205));
+            assertNotNull(actions.getBackground());
+            assertTrue(bounds.getWidth() > 0);
+            assertTrue(menu.isVisible());
+
+            var fallback = LauncherStyleTest.defaultWallpaper();
+            background.set(fallback);
+            assertNotEquals(Color.MAGENTA, scene.snapshot(null).getPixelReader().getColor(280, 205));
+            assertEquals(bounds, launch.localToScene(launch.getBoundsInLocal()));
+
+            // Choosing "Default" in the background picker keeps the override flag set.
+            settings.backgroundTypeProperty().set(BackgroundType.BUILTIN);
+            settings.getThemeAppearanceOverrides().add(LauncherSettings.THEME_APPEARANCE_BACKGROUND);
+            assertEquals(Color.MAGENTA, scene.snapshot(null).getPixelReader().getColor(280, 205));
+            settings.backgroundTypeProperty().set(BackgroundType.DEFAULT);
+            assertNotEquals(Color.MAGENTA, scene.snapshot(null).getPixelReader().getColor(280, 205));
+
+            dark.set(false);
+            settings.getThemeAppearanceOverrides().add(LauncherSettings.THEME_APPEARANCE_COLOR);
+            background.set(new LauncherBackground(fallback.background(), 0.6));
+            assertEquals(Color.MAGENTA, scene.snapshot(null).getPixelReader().getColor(280, 205));
+            assertEquals(bounds, launch.localToScene(launch.getBoundsInLocal()));
+            assertEquals("Minecraft", ((Label) page.lookup(".yyg-detail")).getText());
+        }, Platform::runLater).get(15, TimeUnit.SECONDS);
+    }
+
+    /// At minimum width the instance name yields space to the same launch target across palettes.
+    @Test
+    void keepsLaunchControlsAcrossThemeChanges() throws Exception {
         assumeTrue(JavaFXLauncher.isStarted());
         CompletableFuture.runAsync(() -> {
             // Ignoring SVG group translations used to stack every glyph on top of the mark.
@@ -102,15 +188,17 @@ class LauncherHomeTest {
             var root = new StackPane(page);
             var scene = new Scene(root, 560, 410);
             scene.getStylesheets().addAll("/assets/css/blue.css", "/assets/css/root.css");
-            var active = new SimpleBooleanProperty(false);
-            LauncherStyle.install(root, active);
-            var status = new SimpleObjectProperty<>(LauncherHome.describe(true, 0, null));
-            new LauncherHome(actions, launch, menu).bind(page, status, announcement, update, active);
+            var dark = new SimpleBooleanProperty();
+            LauncherStyle.install(root, new LauncherSettings(), dark,
+                    new SimpleObjectProperty<>(LauncherStyleTest.defaultWallpaper()));
+            var status = new SimpleObjectProperty<>(LauncherHome.describe(new HomeInstances(true, 0, 0), null));
+            new LauncherHome(actions, launch, menu).bind(page, status, announcement, update);
+            var primary = assertInstanceOf(BrandButton.class, launch.getParent());
 
             for (int cycle = 0; cycle < 2; cycle++) {
                 announcement.setPrefHeight(cycle == 0 ? 180 : 500);
-                status.set(LauncherHome.describe(true, 0, null));
-                active.set(true);
+                status.set(LauncherHome.describe(new HomeInstances(true, 0, 0), null));
+                dark.set(false);
                 root.applyCss();
                 root.layout();
                 assertFalse(menu.isVisible());
@@ -119,7 +207,7 @@ class LauncherHomeTest {
                 assertTrue(launch.getWidth() > 0);
                 double width = launch.getWidth();
                 String name = "烟雨阁 Minecraft 1.21.1 · ".repeat(10);
-                status.set(LauncherHome.describe(true, 1, name));
+                status.set(LauncherHome.describe(new HomeInstances(true, 1, 1), name));
                 root.applyCss();
                 root.layout();
                 assertTrue(menu.isVisible());
@@ -134,15 +222,21 @@ class LauncherHomeTest {
                 assertEquals(0, page.lookup(".scroll-pane").getLayoutBounds().getHeight(), 0.001);
                 launch.fire();
 
-                active.set(false);
+                dark.set(true);
                 root.applyCss();
                 root.layout();
-                assertEquals(List.of(announcement, update, actions), page.getChildren());
-                assertEquals(List.of(launch, menu), actions.getChildren());
+                assertSame(primary, page.lookup(".yyg-brand-button"));
+                assertSame(primary, launch.getParent());
+                @Nullable Background face = primary.getBackground();
+                assertNotNull(face);
+                assertFalse(face.getFills().isEmpty());
+                assertNotEquals(face.getFills().get(0).getFill(), launch.getTextFill());
+                assertEquals(name, ((Label) page.lookup(".yyg-detail")).getText());
+                assertEquals(status.get().action(), launch.getText());
+                assertTrue(menu.isVisible());
+                assertEquals(width, launch.getWidth());
                 assertSame(graphic, launch.getGraphic());
                 assertTrue(launch.isDefaultButton());
-                assertFalse(launch.textProperty().isBound());
-                assertFalse(menu.visibleProperty().isBound());
                 launch.fire();
             }
             assertEquals(4, clicks.get());

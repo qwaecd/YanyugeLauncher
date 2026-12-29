@@ -14,9 +14,11 @@ import org.jackhuang.hmcl.ui.WeakListenerHolder;
 import org.jackhuang.hmcl.ui.construct.AdvancedListItem;
 import org.jackhuang.hmcl.ui.construct.ImageContainer;
 import org.jetbrains.annotations.Nullable;
+import xin.yanyuge.launcher.ui.LauncherHome;
 
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 
+/// Displays the current instance or the available action for the selected game directory.
 public class GameAdvancedListItem extends AdvancedListItem {
     private final ImageContainer imageContainer;
     private final WeakListenerHolder holder = new WeakListenerHolder();
@@ -37,8 +39,11 @@ public class GameAdvancedListItem extends AdvancedListItem {
         holder.add(FXUtils.onWeakChangeAndOperate(GameDirectoryManager.selectedInstanceProperty(), this::loadInstance));
     }
 
+    /// Follow repository changes only while the shortcut has no selected instance.
     private void loadInstance(@Nullable HMCLGameInstance instance) {
         unbindIcon();
+        titleProperty().unbind();
+        subtitleProperty().unbind();
         if (instance != null) {
             setTitle(i18n("instance.manage.manage"));
             setSubtitle(instance.getId().toString());
@@ -49,8 +54,7 @@ public class GameAdvancedListItem extends AdvancedListItem {
             return;
         }
 
-        setTitle(i18n("instance.empty"));
-        setSubtitle(i18n("instance.empty.add"));
+        LauncherHome.bindUnselected(this);
         imageContainer.setImage(GameInstanceIconType.DEFAULT.getIcon());
     }
 

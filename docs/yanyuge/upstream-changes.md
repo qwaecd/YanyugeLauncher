@@ -15,8 +15,10 @@ a2c98af57d21f90dd189b17fd5373f1908b5433b
 | `Metadata.java` | 名称、应用标识、稳定版清单及更新日志地址 | 核对共享目录、品牌、下载地址及 stable.html 拼接规则 | 支持外部品牌配置 |
 | `ui/Controllers.java`、`ui/FXUtils.java`、`ui/main/MainPage.java` | 标题状态、自绘标题栏和窗口图标 | 复测验签、标题栏和任务栏图标 | 有等效品牌入口 |
 | `ui/Controllers.java` | 主场景样式初始化后挂载 LauncherStyle。HMCL 的场景样式表已有绑定，只在主场景根节点附加一份带作用域的配色 | 核对场景根节点和 Monet 色值绑定，验证浅色、深色、主题覆盖、本地壁纸与独立日志窗口 | 上游提供等效的主窗口外观扩展点 |
-| `ui/main/MainPage.java` | 首页按钮及公告只在页面内创建，传给 LauncherHome 进行可逆布局。未选择实例时提示随仓库状态更新 | 按[设计适配规范](ui-design.md)复测启动键、长实例名、右键和滚轮、手动安装、公告和更新提示。检查原始按钮样式类和布局约束 | 上游提供带原控件与仓库状态的首页插槽 |
-| `ui/main/MainPage.java` | 原空实例分支固定安装最新原版，无配置或扩展点可替换。空仓库首装和菜单安装委托 PackLaunch，LauncherHome 按构建身份组合菜单底部操作 | 复核仓库加载、普通启动及首装单次启动、开发版双入口和正式版单入口，核对 GameBuilder 布局、modpack.cfg 与隔离规则 | 上游允许注入空仓库动作和菜单操作 |
+| `ui/main/MainPage.java` | 首页按钮及公告只在页面内创建，传给 LauncherHome 组装一次。切换外观时保留首页控件。未选择实例时提示随仓库状态更新 | 按[设计适配规范](ui-design.md)复测明暗和壁纸切换、启动键、长实例名、右键和滚轮、手动安装、公告和更新提示。检查原始按钮样式类和布局约束 | 上游提供带原控件与仓库状态的首页插槽 |
+| `ui/main/MainPage.java`、`ui/main/RootPage.java` | 原空实例主按钮和侧栏快捷项分别固定安装原版和打开列表。两处共用 PackLaunch 判断与重复点击保护，保留右键菜单和独立列表入口。LauncherHome 按构建身份组合菜单操作 | 复核仓库加载、已选实例启动及管理、可见项过滤、首装单次启动、开发版双入口和正式版单入口，核对 GameBuilder 布局、modpack.cfg 与隔离规则 | 上游允许注入首页、侧栏和菜单操作 |
+| `ui/instances/GameAdvancedListItem.java` | 无选中项时原提示固定指向下载页。交给 LauncherHome 随当前仓库快照更新，选中时恢复原有名称和图标 | 复核目录切换、初次扫描、仅有隐藏实例和选中状态变化 | 上游支持按仓库状态绑定未选中时的提示 |
+| `setting/GameDirectoryManager.java` | 游戏目录所属配置文件只能在管理器内判断。为首装诊断提供只读布尔查询，不用绝对路径推测来源 | 核对工作区、用户级和旧配置迁入的目录归属，保持读取次序和保存行为 | 上游公开目录实际所属配置的只读查询 |
 | `ui/game/GameSettingsPage.java` | 没有实例设置扩展点。仅开发版实例页把当前实例属性交给 PackAuthoringPane，面板在后台核实测试订阅 | 复核切换实例、全局预设、只读状态、正式签名不显示入口、确认开关和复制路径 | 上游开放实例设置插槽并提供选择变化通知 |
 | `ui/instances/GameListPopupMenu.java` | 弹窗显示前没有添加操作的入口。新增可选的固定底栏，仅首页传入安装操作 | 检查列表滚动、弹窗高度、菜单关闭及重复打开。侧栏与多人联机仍只展示实例列表 | 上游允许为实例选择菜单附加操作 |
 | `setting/LauncherSettings.java`、`ui/main/SettingsPage.java` | 通用设置页无外部插槽，工作区配置无下游字段注册接口。增加可保留未知值的 yanyugeDevelopmentPacks 属性和开发构建面板入口，业务在 PackSettings、PackSettingsPane 中 | 复核旧配置、只读工作区、自动保存和重启回填，确保 CI 与正式版忽略配置、隐藏入口，保留独立的启动器更新设置 | 上游提供工作区属性注册和通用设置页扩展点 |
@@ -31,6 +33,7 @@ a2c98af57d21f90dd189b17fd5373f1908b5433b
 | `upgrade/IntegrityChecker.java` | 团队公钥和强制验签 | 验证错签、未签名与有效签名 | 支持独立发行方 |
 | `upgrade/UpdateChecker.java`、`UpdateHandler.java`、`ui/main/SettingsPage.java` | 上游动态接口与多渠道控件不能表达团队静态清单。委托 LauncherUpdates，固定 stable，支持重试，验签后复核包内身份，停用历史迁移。仅 UpdateHandler 同时掌握下载任务及两次进程交接，委托 UpdateTemp 清理本次临时 JAR | 检查更新源、版本比较、预览偏好、取消通知、两次交接的清理标记及共享文件 | 支持自定义清单、渠道、验签后检查和跨进程临时包清理 |
 | `upgrade/HMCLDownloadTask.java` | 复用 FetchTask 逐跳检查，拒绝启动器 JAR 重定向 | 确认下载执行器各路径仍调用检查 | 可配置拒绝重定向 |
+| [HMCLCore 的 DefaultGameRepository](../../HMCLCore/src/main/java/org/jackhuang/hmcl/game/DefaultGameRepository.java)、[DefaultGameRepositoryDraftTest](../../HMCLCore/src/test/java/org/jackhuang/hmcl/game/DefaultGameRepositoryDraftTest.java) | 后台刷新曾在 JavaFX 发布列表前置为已加载，单靠入口检查无法区分初始列表和已扫描的空目录。只调整完整刷新置位时机，让所有仓库的监听器同时看到新列表和就绪状态 | 复测首次扫描、切换目录、草稿提交及界面等待后按已选实例分流。快照仍在原线程封存 | 上游在发布刷新结果时同步更新就绪状态 |
 | [HMCLCore 的 CacheRepository](../../HMCLCore/src/main/java/org/jackhuang/hmcl/util/CacheRepository.java) | P3 需按签名清单的 SHA-256 缓存，现有读写校验只接受 40 位 SHA-1，增加独立的 64 位十六进制校验 | 复查旧 SHA-1、错误键、损坏缓存和命中行为 | 上游原生支持 SHA-256 缓存键 |
 | [HMCLCore 的 FetchTask](../../HMCLCore/src/main/java/org/jackhuang/hmcl/task/FetchTask.java) | 原有 beforeDownload 仅覆盖初始地址，新增默认无操作的逐跳检查。组合任务复用同一下载执行器，避免同步子任务绕过线程池限制 | 复测重定向、下载并发和取消，默认行为不变 | 上游提供等效的目标检查及组合任务调度入口 |
 

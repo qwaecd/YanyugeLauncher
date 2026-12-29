@@ -33,6 +33,7 @@ import org.jackhuang.hmcl.util.StringUtils;
 import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jackhuang.hmcl.util.platform.*;
 import org.jetbrains.annotations.Nullable;
+import xin.yanyuge.launcher.modpack.subscription.PackLaunch;
 
 import java.nio.file.Path;
 import java.util.Locale;
@@ -58,14 +59,7 @@ public class RootPage extends DecoratorAnimatedPage implements DecoratorPage {
 
         // second item in left sidebar
         GameAdvancedListItem gameInstanceItem = new GameAdvancedListItem();
-        gameInstanceItem.setOnAction(e -> {
-            @Nullable HMCLGameInstance instance = GameDirectoryManager.getSelectedRepository().getSelectedInstance();
-            if (instance == null) {
-                Controllers.navigate(Controllers.getGameListPage());
-            } else {
-                Instances.modifyGameSettings(instance);
-            }
-        });
+        gameInstanceItem.setOnAction(e -> getMainPage().onInstanceAction(PackLaunch.Entry.SIDEBAR));
         FXUtils.onScroll(gameInstanceItem, getMainPage().getInstances(), list -> {
             @Nullable HMCLGameInstance currentGame = getMainPage().getCurrentGame();
             @Nullable GameInstanceID currentId = currentGame != null ? currentGame.getId() : null;
@@ -81,7 +75,7 @@ public class RootPage extends DecoratorAnimatedPage implements DecoratorPage {
         AdvancedListItem gameListItem = new AdvancedListItem();
         gameListItem.setLeftIcon(SVG.FORMAT_LIST_BULLETED);
         gameListItem.setTitle(i18n("instance.manage"));
-        gameListItem.setOnAction(e -> Controllers.navigate(Controllers.getGameListPage()));
+        gameListItem.setOnAction(e -> getMainPage().onInstanceAction(PackLaunch.Entry.INSTANCE_LIST));
         FXUtils.onSecondaryButtonClicked(gameListItem, () -> showGameListPopupMenu(gameListItem));
 
         if (AnimationUtils.isAnimationEnabled()) {

@@ -18,7 +18,7 @@ import java.util.Objects;
 
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
-/// Bundled artwork, decoded once on first use of the default light home.
+/// Bundled artwork, decoded once on first use of the home page.
 @NotNullByDefault
 final class HomeArtwork {
     /// Horizontal G2 artwork at three times its logical size.
@@ -70,6 +70,7 @@ final class HomeArtwork {
 
         /// The picture takes only the space left by the controls.
         Landscape() {
+            getStyleClass().add("yyg-landscape");
             setMouseTransparent(true);
             picture.setManaged(false);
             getChildren().add(picture);

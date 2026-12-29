@@ -44,6 +44,36 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @NotNullByDefault
 public final class DefaultGameRepositoryDraftTest {
 
+    /// An initial scan must finish preparing its snapshot before the old, empty view can appear loaded.
+    @Test
+    public void testLoadedAtSnapshotPublication(@TempDir Path root) throws IOException {
+        var repository = new TestRepository(root) {
+            /// Inspect the last preparation step before the snapshot is sent to the UI thread.
+            @Override
+            protected DefaultGameRepositorySnapshot createSnapshot(DefaultGameRepositoryLayout layout) {
+                return new DefaultGameRepositorySnapshot(this, layout) {
+                    /// Each directory in this test is scanned only once.
+                    @Override
+                    void seal() {
+                        assertFalse(getRepository().isLoaded());
+                        super.seal();
+                    }
+                };
+            }
+        };
+        var folder = Files.createDirectories(root.resolve("versions/Existing"));
+        Files.writeString(folder.resolve("Existing.json"), "{\"mainClass\":\"example.Main\"}");
+        var notifications = new ArrayList<Boolean>();
+        repository.snapshotProperty().addListener((observable, previous, current) ->
+                notifications.add(repository.isLoaded()));
+        repository.refresh();
+        assertEquals(1, repository.getSnapshot().getInstanceCount());
+        repository.setBaseDirectory(root.resolve("empty"));
+        repository.refresh();
+        assertEquals(0, repository.getSnapshot().getInstanceCount());
+        assertEquals(List.of(true, false, true), notifications);
+    }
+
     /// Finds a manifest among unrelated and malformed JSON files and preserves its storage path.
     @Test
     public void testRefreshSelectsManifestAmongMultipleJsonFiles(@TempDir Path tempDirectory) throws IOException {

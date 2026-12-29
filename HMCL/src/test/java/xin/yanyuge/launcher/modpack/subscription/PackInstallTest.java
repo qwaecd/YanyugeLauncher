@@ -122,17 +122,21 @@ class PackInstallTest extends PackFixture {
         }
     }
 
-    /// Count registered and unregistered owners without modifying either.
-    @Test
-    void preserveOrdinaryInstance(@TempDir Path root) throws Exception {
+    /// Reserve both visible and hidden instances as well as unregistered folders, preserving local settings.
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void preserveExistingInstance(boolean hidden, @TempDir Path root) throws Exception {
         Path ordinary = Files.createDirectories(root.resolve("versions/Test"));
-        Files.writeString(ordinary.resolve("Test.json"), "{\"mainClass\":\"ordinary.Main\"}");
+        String manifest = "{\"mainClass\":\"ordinary.Main\",\"hidden\":" + hidden + "}";
+        Files.writeString(ordinary.resolve("Test.json"), manifest);
+        Files.writeString(ordinary.resolve("options.txt"), "renderDistance:8");
         Files.createDirectory(root.resolve("versions/Test-2"));
         var target = target(root);
         assertEquals(1, target.getGameRepository().getInstanceCount());
         publish(main, VECTOR);
         assertEquals("Test-3", installer(target).install(main).run().id());
-        assertEquals("{\"mainClass\":\"ordinary.Main\"}", Files.readString(ordinary.resolve("Test.json")));
+        assertEquals(manifest, Files.readString(ordinary.resolve("Test.json")));
+        assertEquals("renderDistance:8", Files.readString(ordinary.resolve("options.txt")));
         assertTrue(Files.notExists(ordinary.resolve("modpack.cfg")));
         assertEquals(2, requests.get());
     }

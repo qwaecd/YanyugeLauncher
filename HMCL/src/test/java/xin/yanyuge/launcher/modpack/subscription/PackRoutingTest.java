@@ -41,23 +41,62 @@ class PackRoutingTest {
         assertEquals(1, ready.get());
     }
 
-    /// The first-install branch is independent of inherited integrity settings.
+    /// Both shortcuts wait for loading. Only explicit install actions can bypass a selection.
     @Test
     void routeHomeClick() {
-        var launched = new AtomicInteger();
-        var chosen = new AtomicInteger();
-        var installed = new AtomicInteger();
-        var ordinary = new GameInstanceID("Ordinary");
-        PackLaunch.route(false, 0, null, ignored -> fail(), () -> fail(), installed::incrementAndGet);
-        PackLaunch.route(false, 1, null, ignored -> fail(), chosen::incrementAndGet, () -> fail());
-        PackLaunch.route(false, 1, ordinary, selected -> {
-            assertSame(ordinary, selected);
-            launched.incrementAndGet();
-        }, () -> fail(), () -> fail());
-        PackLaunch.route(true, 1, ordinary, ignored -> fail(), () -> fail(), installed::incrementAndGet);
-        assertEquals(1, launched.get());
-        assertEquals(1, chosen.get());
-        assertEquals(2, installed.get());
+        var loading = new HomeInstances(false, 0, 0);
+        var empty = new HomeInstances(true, 0, 0);
+        var mixed = new HomeInstances(true, 2, 1);
+        for (var entry : List.of(PackLaunch.Entry.HOME, PackLaunch.Entry.SIDEBAR,
+                PackLaunch.Entry.MENU, PackLaunch.Entry.TEST_MENU)) {
+            assertEquals(PackLaunch.Action.WAIT, PackLaunch.route(entry, loading, false));
+            assertEquals(PackLaunch.Action.INSTALL, PackLaunch.route(entry, empty, false));
+        }
+        assertEquals(PackLaunch.Action.LAUNCH, PackLaunch.route(PackLaunch.Entry.HOME, mixed, true));
+        assertEquals(PackLaunch.Action.MANAGE, PackLaunch.route(PackLaunch.Entry.SIDEBAR, mixed, true));
+        assertEquals(PackLaunch.Action.CHOOSE, PackLaunch.route(PackLaunch.Entry.HOME, mixed, false));
+        assertEquals(PackLaunch.Action.LIST, PackLaunch.route(PackLaunch.Entry.SIDEBAR, mixed, false));
+        assertEquals(PackLaunch.Action.INSTALL, PackLaunch.route(PackLaunch.Entry.MENU, mixed, true));
+        assertEquals(PackLaunch.Action.INSTALL, PackLaunch.route(PackLaunch.Entry.TEST_MENU, mixed, true));
+    }
+
+    /// Explicit navigation remains available on empty repositories and can be distinguished from a primary click.
+    @Test
+    void explicitNavigation() {
+        var empty = new HomeInstances(true, 0, 0);
+        assertEquals(PackLaunch.Action.LIST, PackLaunch.route(PackLaunch.Entry.INSTANCE_LIST, empty, false));
+        assertEquals(PackLaunch.Action.CHOOSE, PackLaunch.route(PackLaunch.Entry.SECONDARY, empty, false));
+    }
+
+    /// Only fixed categories, counters and booleans may be included in the route diagnostic.
+    @Test
+    void diagnosticFields() {
+        assertEquals("[ServerPack] entry=SIDEBAR directory=USER loaded=true total=2 visible=0 selected=false action=INSTALL",
+                PackLaunch.diagnostic(PackLaunch.Entry.SIDEBAR, true, new HomeInstances(true, 2, 0), false, PackLaunch.Action.INSTALL));
+        assertEquals("[ServerPack] entry=HOME directory=WORKSPACE loaded=false total=0 visible=0 selected=false action=WAIT",
+                PackLaunch.diagnostic(PackLaunch.Entry.HOME, false, new HomeInstances(false, 0, 0), false, PackLaunch.Action.WAIT));
+    }
+
+    /// A hidden manifest still occupies its directory, but cannot be chosen in the instance menu.
+    @Test
+    void hiddenInstanceDoesNotOfferAnEmptyMenu(@TempDir Path root) throws Exception {
+        var folder = Files.createDirectories(root.resolve("versions/Hidden"));
+        Files.writeString(folder.resolve("Hidden.json"), """
+                {"mainClass":"fixture.Main","hidden":true}""");
+        var repository = new PackWorkspace(root.resolve("versions"));
+        repository.refresh();
+        var hidden = HomeInstances.from(repository.getSnapshot());
+        assertEquals(new HomeInstances(true, 1, 0), hidden);
+        assertEquals(PackLaunch.Action.INSTALL, PackLaunch.route(PackLaunch.Entry.HOME, hidden, false));
+        assertEquals(PackLaunch.Action.INSTALL, PackLaunch.route(PackLaunch.Entry.SIDEBAR, hidden, false));
+        assertEquals(PackLaunch.Action.LAUNCH, PackLaunch.route(PackLaunch.Entry.HOME, hidden, true));
+        assertEquals(PackLaunch.Action.MANAGE, PackLaunch.route(PackLaunch.Entry.SIDEBAR, hidden, true));
+
+        var visible = Files.createDirectories(root.resolve("versions/Visible"));
+        Files.writeString(visible.resolve("Visible.json"), """
+                {"mainClass":"fixture.Main"}""");
+        repository.refresh();
+        assertEquals(new HomeInstances(true, 2, 1), HomeInstances.from(repository.getSnapshot()));
     }
 
     /// Resolve the real inheritance chain and consume the first-install exemption.
@@ -84,7 +123,7 @@ class PackRoutingTest {
     void installMenu() throws Exception {
         PackFixture.fx(() -> {
             var owner = new com.jfoenix.controls.JFXButton();
-            var footer = xin.yanyuge.launcher.ui.LauncherHome.installActions(owner, new PackLaunch());
+            var footer = xin.yanyuge.launcher.ui.LauncherHome.installActions(owner, new PackLaunch(() -> fail()));
             if (Distribution.DEVELOPMENT) {
                 var actions = assertInstanceOf(javafx.scene.layout.VBox.class, footer).getChildren();
                 assertEquals(2, actions.size());

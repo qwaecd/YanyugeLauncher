@@ -29,6 +29,7 @@ import java.util.stream.Stream;
 
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
+/// Maintains the current game directory and publishes sealed instance snapshots to JavaFX listeners.
 @NotNullByDefault
 public abstract class DefaultGameRepository implements GameRepository {
 
@@ -82,7 +83,7 @@ public abstract class DefaultGameRepository implements GameRepository {
     /// Atomically holds the repository's sole open draft, or `null` when no draft is active.
     private final AtomicReference<@Nullable DefaultGameRepositoryDraft> activeDraft = new AtomicReference<>();
 
-    /// Whether at least one full refresh has completed since the base directory was set.
+    /// Whether a full refresh has published its snapshot since the base directory was set.
     private volatile boolean loaded;
 
     /// Creates a repository rooted at the given directory with an empty initial snapshot.
@@ -141,8 +142,9 @@ public abstract class DefaultGameRepository implements GameRepository {
 
     /// Seals `newSnapshot` if needed and publishes it as the current repository snapshot.
     ///
-    /// This is the low-level publication mechanism for draft commit, refresh, and layout
-    /// replacement. Other repository writes must use [#openDraft()].
+    /// Draft commits and layout replacements preserve the current load state here.
+    /// Full refreshes use the overload that marks the repository ready during publication.
+    /// Other repository writes must use [#openDraft()].
     ///
     /// When the JavaFX toolkit is running, the property is updated on the JavaFX application thread
     /// (blocking the caller if publish happens off the FX thread) so that listeners run on FX and
@@ -151,8 +153,16 @@ public abstract class DefaultGameRepository implements GameRepository {
     /// @param newSnapshot the snapshot to publish; must not already be visible as [#getSnapshot()]
     ///                    unless it is a freshly built replacement
     protected void publishSnapshot(DefaultGameRepositorySnapshot newSnapshot) {
+        publishSnapshot(newSnapshot, false);
+    }
+
+    /// A full refresh marks the repository ready on the same UI turn that notifies snapshot listeners.
+    private void publishSnapshot(DefaultGameRepositorySnapshot newSnapshot, boolean completesRefresh) {
         newSnapshot.seal();
         runOnFxThreadAndWait(() -> {
+            // Until this callback runs, a click can still see the initial empty snapshot.
+            if (completesRefresh)
+                loaded = true;
             snapshot.set(newSnapshot);
         });
     }
@@ -285,9 +295,7 @@ public abstract class DefaultGameRepository implements GameRepository {
             }
         }
 
-        // Mark loaded before publishing so snapshot listeners observe a ready repository.
-        loaded = true;
-        publishSnapshot(newSnapshot);
+        publishSnapshot(newSnapshot, true);
     }
 
     /// Loads one instance directory without renaming on-disk JSON or jar files.

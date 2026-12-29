@@ -42,7 +42,6 @@ import org.jackhuang.hmcl.ui.construct.RipplerContainer;
 import org.jackhuang.hmcl.ui.construct.TwoLineListItem;
 import org.jackhuang.hmcl.ui.decorator.DecoratorPage;
 import org.jackhuang.hmcl.ui.instances.GameListPopupMenu;
-import org.jackhuang.hmcl.ui.instances.Instances;
 import org.jackhuang.hmcl.upgrade.RemoteVersion;
 import org.jackhuang.hmcl.upgrade.UpdateChecker;
 import org.jackhuang.hmcl.upgrade.UpdateHandler;
@@ -88,8 +87,8 @@ public final class MainPage extends StackPane implements DecoratorPage {
     private final StackPane updatePane;
     private final JFXButton menuButton;
 
-    /// Coordinates empty-repository launches and explicit server pack installation.
-    private final PackLaunch packLaunch = new PackLaunch();
+    /// Share one installation guard between both home shortcuts and the explicit menu.
+    private final PackLaunch packLaunch;
 
     private RemoteVersion lastShownVersion;
 
@@ -227,7 +226,6 @@ public final class MainPage extends StackPane implements DecoratorPage {
                             launchLabel.setText(i18n("instance.launch.empty"));
                             currentLabel.setText(null);
                             graphic.getChildren().setAll(launchLabel);
-                            FXUtils.setOnActionWithCooldown(launchButton, MainPage.this::launchNoGame);
                             if (tooltip == null) {
                                 tooltip = new Tooltip();
                                 tooltip.textProperty().bind(BindingMapping.of(selectedRepositorySnapshot).map(LauncherHome::launchHint));
@@ -237,7 +235,6 @@ public final class MainPage extends StackPane implements DecoratorPage {
                             launchLabel.setText(i18n("instance.launch"));
                             currentLabel.setText(currentGame.getId().toString());
                             graphic.getChildren().setAll(launchLabel, currentLabel);
-                            FXUtils.setOnActionWithCooldown(launchButton, MainPage.this::launch);
                             if (tooltip != null)
                                 Tooltip.uninstall(launchButton, tooltip);
                         }
@@ -248,6 +245,8 @@ public final class MainPage extends StackPane implements DecoratorPage {
             }
 
             menuButton = new JFXButton();
+            packLaunch = new PackLaunch(menuButton::fire);
+            FXUtils.setOnActionWithCooldown(launchButton, () -> packLaunch.start(PackLaunch.Entry.HOME));
             menuButton.getStyleClass().add("menu-button");
             menuButton.setOnAction(e -> {
                 if (GameListPopupMenu.hideShowing(menuButton)) {
@@ -288,7 +287,7 @@ public final class MainPage extends StackPane implements DecoratorPage {
 
             EventHandler<MouseEvent> secondaryClickHandle = event -> {
                 if (event.getButton() == MouseButton.SECONDARY && event.getClickCount() == 1) {
-                    menuButton.fire();
+                    packLaunch.start(PackLaunch.Entry.SECONDARY);
                     event.consume();
                 }
             };
@@ -337,14 +336,9 @@ public final class MainPage extends StackPane implements DecoratorPage {
         }
     }
 
-    private void launch() {
-        HMCLGameRepository repository = GameDirectoryManager.getSelectedRepository();
-        Instances.launch(repository.getSelectedInstance());
-    }
-
-    /// Wait for the selected repository and install only when it has no instances.
-    private void launchNoGame() {
-        packLaunch.start(false, menuButton::fire);
+    /// Dispatch the sidebar controls through the same coordinator as the primary button.
+    void onInstanceAction(PackLaunch.Entry entry) {
+        packLaunch.start(entry);
     }
 
     private void onUpgrade() {
