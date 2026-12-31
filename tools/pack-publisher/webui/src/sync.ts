@@ -1,4 +1,22 @@
-import type { SyncEntry } from './model'
+import type { ModConflict, SyncEntry } from './model'
+
+// 只有确认本地存在重复声明时才建议移动文件。交叉对应可能涉及模组拆分或合并。
+export function modConflictAdvice(conflict: ModConflict) {
+  if (conflict.overlap) return {
+    source: '模组 ID 与文件路径交叉对应',
+    advice: '请与发布人核对这些 JAR 是否拆分、合并或换用了同一路径。确认每个 ID 应由哪个文件提供后再调整，先不要移走文件。',
+  }
+  const local = conflict.local.length > 1
+  const remote = conflict.remote.length > 1
+  const base = conflict.base.length > 1
+  const sources = [local && '本地文件', remote && '团队版本', base && '共同版本'].filter(Boolean)
+  const steps = []
+  if (remote) steps.push('请发布人核对团队清单，保留正确的一份并发布修正版。')
+  if (base) steps.push('上次采用的版本有重复文件。请备份本地改动，与发布人核对后让本地路径与团队版本一致，保留 .publisher 中的同步记录。')
+  if (local) steps.push('确认本地要保留的 JAR，把其余副本移到项目和游戏目录之外备份。')
+  else if (!base) steps.push('无需移走本地文件。')
+  return { source: sources.join('、') + '中有重复声明', advice: steps.join('') }
+}
 
 export type Choice = 'local' | 'remote'
 export type Choices = Partial<Record<number, Choice>>

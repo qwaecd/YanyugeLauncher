@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Button, Check, Field, Icon, Select, Status } from './controls'
+import { Button, Check, Field, Icon, RevealButton, Select, Status } from './controls'
 import type { Candidate, Entry, Scan, SignedFile } from './model'
 import { bytes, differences, fields, groups, pagination, toggle } from './files'
 import type { Draft } from './files'
@@ -50,7 +50,9 @@ function InstallPolicy({ file, checked, optional, change }: {
     : <small>{file.policy && policies[file.policy]}</small>
 }
 
-export function FileList({ scan, draft, update }: { scan: Scan; draft: Draft; update: (next: Partial<Draft>) => void }) {
+export function FileList({ scan, draft, update, reveal }: {
+  scan: Scan; draft: Draft; update: (next: Partial<Draft>) => void; reveal?: (index: number) => void
+}) {
   const [query, setQuery] = useState('')
   const [included, setIncluded] = useState(true)
   const [page, setPage] = useState(1)
@@ -121,6 +123,8 @@ export function FileList({ scan, draft, update }: { scan: Scan; draft: Draft; up
                     change={on => update({ optional: toggle(draft.optional, [index], on) })} />
                 </> : <>{name}<Status tone={file.status === 'blocked' ? 'fail' : 'wait'}>
                   {file.status === 'blocked' ? '阻止打包' : '已排除'}</Status></>}
+                {reveal && file.canReveal && <RevealButton path={file.path} onClick={() => reveal(index)} />}
+                {scan.reveal?.index === index && <small className={s.feedback} role="status">{scan.reveal.message}</small>}
               </div>
             })}
           </section>

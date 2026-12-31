@@ -49,7 +49,7 @@ public final class WebServer implements AutoCloseable {
     /// 固定操作名，未列出的 URL 不会传递给任务执行器。
     private static final @Unmodifiable Set<String> ACTIONS = Set.of("choose-project", "choose-archive", "import",
             "choose-output", "choose-instance", "bind-instance", "unbind-instance", "open", "home", "review", "built",
-            "scan", "folder", "build", "candidate", "preview", "publish",
+            "scan", "folder", "reveal-mod", "reveal-file", "build", "candidate", "preview", "publish",
             "status", "verify", "sync", "sync-detail", "apply-sync", "cancel-sync", "restore-sync", "cancel-picker", "stop");
     /// 浏览器和请求处理线程都不能直接访问项目状态。
     private final WebFlow flow;

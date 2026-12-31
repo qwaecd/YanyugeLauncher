@@ -1,6 +1,20 @@
 import { test } from 'node:test'
 import { deepEqual, equal, match } from 'node:assert/strict'
-import { decision, filtered, progress, sections } from '../src/sync.ts'
+import { decision, filtered, modConflictAdvice, progress, sections } from '../src/sync.ts'
+
+test('模组冲突只对确认重复的本地文件建议移出，区分团队、共同版本与交叉对应', () => {
+  const one = ['mods/a.jar']
+  const two = [...one, 'mods/b.jar']
+  const local = { local: two, remote: one, base: [] }
+  match(modConflictAdvice(local).advice, /移到项目和游戏目录之外备份/)
+  const team = modConflictAdvice({ local: one, remote: two, base: two })
+  match(team.source, /团队版本、共同版本/)
+  match(team.advice, /发布修正版.*本地路径与团队版本一致.*保留 .*publisher/)
+  match(modConflictAdvice({ local: one, remote: two, base: one }).advice, /无需移走本地文件/)
+  const mixed = modConflictAdvice({ ...local, overlap: true })
+  match(mixed.source, /交叉/)
+  match(mixed.advice, /先不要移走/)
+})
 
 const first = { size: 35, sha256: 'a', policy: 'managed' }
 const second = { size: 37, sha256: 'b', policy: 'managed' }

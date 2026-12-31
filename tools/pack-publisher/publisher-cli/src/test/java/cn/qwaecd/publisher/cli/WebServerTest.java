@@ -377,6 +377,49 @@ final class WebServerTest {
         }
     }
 
+    /// 文件定位只使用当前整表的原始索引，普通排除文件也可定位，受保护条目与目录不可定位。
+    @Test
+    void revealScanFile() throws Exception {
+        project(1, true);
+        Files.createDirectory(dir.resolve("client/config/folder.bak"));
+        Files.createDirectory(dir.resolve("client/config/saves"));
+        try (var web = new Browser(dir)) {
+            web.state();
+            var view = web.act("open");
+            var scan = view.getAsJsonObject("scan");
+            var entries = scan.getAsJsonArray("files");
+            var request = new JsonObject();
+            request.add("scanId", scan.get("id"));
+            for (String path : List.of("config/lake.toml", "mods/test.jar", "mods/disabled.jar.disabled", "config/skip.bak")) {
+                int index = index(view, path);
+                assertTrue(entries.get(index).getAsJsonObject().get("canReveal").getAsBoolean());
+                request.addProperty("index", index);
+                var result = web.act("reveal-file", request).getAsJsonObject("scan");
+                assertEquals(scan.get("id"), result.get("id"));
+                assertEquals(entries, result.get("files"));
+                assertEquals(index, result.getAsJsonObject("reveal").get("index").getAsInt());
+                assertTrue(result.getAsJsonObject("reveal").get("message").getAsString().contains("文件管理器"));
+            }
+            for (String path : List.of("<protected>", "config/folder.bak")) {
+                int index = index(view, path);
+                assertFalse(entries.get(index).getAsJsonObject().has("canReveal"));
+                request.addProperty("index", index);
+                failed(web.act("reveal-file", request), "INVALID_ARGUMENT");
+            }
+            request.addProperty("index", entries.size());
+            failed(web.act("reveal-file", request), "INVALID_ARGUMENT");
+            request.addProperty("index", index(view, "config/lake.toml"));
+            request.addProperty("path", "config/other.toml");
+            failed(web.act("reveal-file", request), "INVALID_ARGUMENT");
+            request.remove("path");
+            Files.move(dir.resolve("client/config/lake.toml"), dir.resolve("moved.toml"));
+            var moved = web.act("reveal-file", request).getAsJsonObject("scan").getAsJsonObject("reveal");
+            assertTrue(moved.get("message").getAsString().contains("移走"));
+            web.act("scan");
+            failed(web.act("reveal-file", request), "INVALID_ARGUMENT");
+        }
+    }
+
     /// 变化后的输入、越界选择、旧预演和并发写入都必须在产生新结果前停止。
     @Test
     void confirmationAndRecovery() throws Exception {
@@ -585,6 +628,79 @@ final class WebServerTest {
             assertTrue(web.act("open").getAsJsonObject("project").has("instanceError"));
             assertFalse(web.act("unbind-instance").getAsJsonObject("project").get("bound").getAsBoolean());
             assertTrue(Files.exists(root.resolve("modpack.cfg")));
+        }
+    }
+
+    /// 比较和确认时都返回可定位的重复模组，移走副本后可重新检查，不复用上一次计划。
+    @Test
+    void syncModConflict() throws Exception {
+        Path config = project(1, true);
+        cli("build", "--config", config.toString(), "--no-external");
+        cli("publish", "--config", config.toString());
+        Path original = dir.resolve("client/mods/test.jar");
+        Path copy = original.resolveSibling("旧版.jar");
+        try (var web = new Browser(dir)) {
+            web.state();
+            web.act("open");
+            var plan = web.act("sync").getAsJsonObject("sync");
+            var fields = new JsonObject();
+            fields.add("plan", plan.get("plan"));
+            fields.add("choices", new JsonObject());
+            Files.copy(original, copy);
+            var rejected = web.act("apply-sync", fields);
+            failed(rejected, "SYNC_MOD_CONFLICT");
+            assertFalse(rejected.has("sync"));
+            assertEquals("review", rejected.get("page").getAsString());
+            var checked = web.act("sync", new JsonObject());
+            failed(checked, "SYNC_MOD_CONFLICT");
+            var error = checked.getAsJsonObject("error");
+            assertEquals(error, rejected.getAsJsonObject("error"));
+            assertEquals(JsonParser.parseString("""
+                    [{"modIds":["example_optional"],"overlap":false,
+                      "local":["mods/test.jar","mods/旧版.jar"],"remote":["mods/test.jar"],"base":["mods/test.jar"]}]
+                    """), error.get("modConflicts"));
+            // 无桌面时保留原列表。移动其中一份后，仅对应编号应报告文件已移走。
+            var reveal = new JsonObject();
+            reveal.addProperty("id", "0:1");
+            var unavailable = web.act("reveal-mod", reveal).getAsJsonObject("error");
+            assertEquals(error.get("modConflicts"), unavailable.get("modConflicts"));
+            assertTrue(unavailable.get("revealMessage").getAsString().contains("文件管理器"));
+            assertEquals(-1, Files.mismatch(original, copy));
+            Files.move(copy, dir.resolve("backup.jar"));
+            var missing = web.act("reveal-mod", reveal).getAsJsonObject("error");
+            assertEquals(error.get("modConflicts"), missing.get("modConflicts"));
+            assertTrue(missing.get("revealMessage").getAsString().contains("移走"));
+            reveal.addProperty("id", "0:0");
+            assertEquals(unavailable, web.act("reveal-mod", reveal).getAsJsonObject("error"));
+            assertTrue(web.act("sync").has("sync"));
+            failed(web.act("reveal-mod", reveal), "INVALID_ARGUMENT");
+        }
+    }
+
+    /// 只接受本次比较的本地文件编号，拒绝页面路径、越界编号和变更后的项目。
+    @Test
+    void revealOnlyCurrentConflict() throws Exception {
+        Path config = project(1, true);
+        cli("build", "--config", config.toString(), "--no-external");
+        cli("publish", "--config", config.toString());
+        Files.copy(dir.resolve("client/mods/test.jar"), dir.resolve("client/mods/old.jar"));
+        try (var web = new Browser(dir)) {
+            web.state();
+            web.act("open");
+            var request = new JsonObject();
+            for (String id : List.of("0:2", "1:0", "mods/test.jar")) {
+                failed(web.act("sync", new JsonObject()), "SYNC_MOD_CONFLICT");
+                request.addProperty("id", id);
+                failed(web.act("reveal-mod", request), "INVALID_ARGUMENT");
+            }
+            failed(web.act("sync", new JsonObject()), "SYNC_MOD_CONFLICT");
+            request.addProperty("id", "0:0");
+            request.addProperty("path", "mods/test.jar");
+            failed(web.act("reveal-mod", request), "INVALID_ARGUMENT");
+            failed(web.act("sync", new JsonObject()), "SYNC_MOD_CONFLICT");
+            request.remove("path");
+            Files.writeString(config, Files.readString(config).replace("21.1.233", "21.1.234"));
+            failed(web.act("reveal-mod", request), "PROJECT_CHANGED");
         }
     }
 

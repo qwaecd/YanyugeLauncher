@@ -28,13 +28,14 @@ java -jar .\pack-publisher.jar web --no-open --input .\project.zip --output .\my
 
 | 遇到的情况 | 如何继续 |
 |---|---|
-| 找不到系统文件窗口 | 查看任务栏，或在网页点「取消选择」返回。之前选定的文件和位置会保留。无桌面时可在项目或交接包目录中启动工具 |
+| 找不到系统文件窗口 | 交接包、项目配置、导入位置和组包实例共用选择器。窗口打开时短暂置顶并请求一次焦点。若系统限制前台切换，可从任务栏找回，或在网页点「取消选择」保留之前的文件和位置。无桌面时可在项目或交接包目录中启动工具 |
 | 页面断开或关掉 | 同一服务内重连只读取状态，不重发写请求。进程重启后打开原项目，选择原目标并读取签名包 |
 | 输入或本地产物变化 | 停止本次操作，重扫输入或重新读取产物，重新核对范围和差异 |
 | 上传中断或存在匹配的未完成事务 | 保留 `.publisher` 和原签名包，先查看状态，再用原包预演和确认。已完成的对象可直接复用 |
 | 已存储，公开验证待完成 | 解决公开地址的访问、缓存或内容问题，沿用原包和原序号预演并确认发布 |
 | 同事已提交新版 | 回到「检查项目更新」，核对双方更改并确认同步，重新打包。不能通过更高序号绕过检查 |
 | 同步中断或选错版本 | 恢复同步前文件或撤销上次同步。先另存同步后继续编辑的文件，已发布的团队版本保持不变 |
+| 模组同步冲突 | 查看 Mod ID、冲突来源和各版本相对路径，按[同步指南](../../../../tools/pack-publisher/QUICKSTART.md#同步团队版本)处理后点「检查项目更新」。重复发生在团队或共同版本时先与发布人核对 |
 | 验签异常、远端清单丢失或无法确认的事务 | 停止写入，保留项目、产物和历史，联系原发布人核实。界面不提供跳过验签或强制覆盖入口 |
 
 ## 实现边界
@@ -42,6 +43,8 @@ java -jar .\pack-publisher.jar web --no-open --input .\project.zip --output .\my
 - [独立工程](../../../../tools/pack-publisher/README.md)使用 Java 17、Picocli、Gson 和 [JDK HttpServer](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html)。[WebServer](../../../../tools/pack-publisher/publisher-cli/src/main/java/cn/qwaecd/publisher/cli/web/WebServer.java)只提供内置资源、状态与固定操作。文件路径来自启动参数、配置或 Java 桌面选择器，[浏览器文件输入框](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/input/file)无法提供本机绝对路径。无桌面时用 `--config`、`--input` 或 `--output` 指定。
 - [WebFlow](../../../../tools/pack-publisher/publisher-cli/src/main/java/cn/qwaecd/publisher/cli/web/WebFlow.java)按会话串行执行任务。客户端使用 `GET /api/state` 读取当前序号和脱敏视图，任务期间只返回进度。`POST /api/<操作>` 要求同源 JSON 和当前序号，受理返回 202，忙碌或旧序号返回 409。等待本机文件窗口时允许按当前序号提交 `cancel-picker`，只能放弃本次选择。页面只轮询进度，不重试提交。扫描显示实际路径，匹配与上传显示已知计数。
 - `WebBuild` 保留扫描和替换条件，`WebSync` 保存同步计划及备份编号，`WebRelease` 从复验结果记录候选摘要，将预演计划与确认码一起保存并一次消费。页面只接收展示副本。预演后执行状态查询、切换目标或提交失败都需重新预演，轮询进度不会消耗确认。
+- 「打开所在文件夹」在本地冲突列表调用 `POST /api/reveal-mod`，提交当前页面序号和文件编号 `id`（组号和文件序号从零开始，如 `0:1`）。在扫描列表调用 `POST /api/reveal-file`，提交当前页面序号、`scanId` 和从零开始的原始整表 `index`。定位不重扫、不改变勾选。未勾选、停用和按规则排除的普通文件也可定位，受保护路径、目录和缺失条目不提供按钮。
+- 两个定位入口均由服务端重新核对项目、输入范围和普通文件，拒绝网页提交路径。Windows 使用资源管理器选中文件，其他桌面优先使用 JDK 定位接口，不支持时只打开父目录并提示。无桌面隐藏按钮。
 - [WebSelection](../../../../tools/pack-publisher/publisher-cli/src/main/java/cn/qwaecd/publisher/cli/web/WebSelection.java)将勾选映射到原扫描索引，拒绝重复、越界、受保护条目和非模组的安装方式。构建在工作锁内复查候选、选择范围与文件内容。配置保留在 Java 侧，页面不回写 TOML。
 - CLI 与网页通过 [ReleaseTarget](../../../../tools/pack-publisher/publisher-cli/src/main/java/cn/qwaecd/publisher/cli/project/ReleaseTarget.java) 共用候选复验、目标和存储连接。[Publication](../../../../tools/pack-publisher/publisher-core/src/main/java/cn/qwaecd/publisher/core/publish/Publication.java)在首次写入前比对预演和持锁重算的计划，包含目标、实际位置、订阅地址、校验方式、签名包、远端清单与签名摘要、恢复标记及待上传对象集合。确认只用一次，其他操作会使其失效。同目标跨机操作仍需人工协调。
 - 服务只绑定 `127.0.0.1` 的随机端口。每次启动重新配对，核对精确 Host、写请求 Origin 和[防跨站请求伪造令牌](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)。浏览器打开后清除地址片段，仅在当前标签页的会话存储保留配对凭证。接口拒绝跨域读取，禁止任意文件浏览和命令串。口令不写入日志或浏览器存储，私钥和云凭据不发给网页。不要共享配对码或转发本机端口。

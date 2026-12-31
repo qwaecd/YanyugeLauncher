@@ -93,12 +93,15 @@ public final class ScanPaths {
         return request.protectedPaths().stream().anyMatch(path::startsWith);
     }
 
+    /// 检查声明的输入范围与私有路径，尚未应用排除规则。定位已排除的文件也需通过此检查。
+    public static boolean inScope(ScanRequest request, String path) {
+        return valid(path) && !reserved(request, request.root().resolve(path))
+                && request.include().stream().anyMatch(dir -> path.equals(dir) || path.startsWith(dir + "/"));
+    }
+
     /// 同步只能写入用户明确纳入扫描范围的地址，祖先排除规则与扫描器相同。
     public static boolean writable(ScanRequest request, String path) {
-        if (!valid(path) || reserved(request, request.root().resolve(path))
-                || request.include().stream().noneMatch(dir -> path.equals(dir) || path.startsWith(dir + "/")))
-            return false;
-        return !excluded(request, path, new HashMap<>());
+        return inScope(request, path) && !excluded(request, path, new HashMap<>());
     }
 
     /// 扫描与同步写入均需检查文件及所有祖先目录。

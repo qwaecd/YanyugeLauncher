@@ -122,7 +122,14 @@
 .notice { color: var(--success); margin: 0 0 20px; }
 .notice small { margin: 6px 0; }
 .alert, .error { white-space: pre-line; color: var(--danger); margin: 12px 0 20px; }
-.error code { margin-left: 8px; }
+.error > code { margin-left: 8px; }
+.modConflict { color: var(--ink); margin: 16px 0; padding-left: 16px; border-left: 2px solid var(--danger); overflow-wrap: anywhere; }
+.modConflict > span { display: block; color: var(--danger); font-size: .875rem; }
+.modConflict .data { margin: 8px 0; gap: 4px 16px; }
+.conflictFile { display: flex; align-items: center; flex-wrap: wrap; column-gap: 16px; }
+.conflictFile code { min-width: 0; white-space: pre-wrap; }
+.conflictFile button { flex: none; font-size: .875rem; }
+.modConflict p { color: var(--secondary); font-size: .9375rem; }
 .alert { font-size: .9375rem; }
 .notes { padding-left: 22px; font-size: .875rem; }
 .notes li + li { margin-top: 6px; }

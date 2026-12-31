@@ -102,7 +102,8 @@ export function Review({ project, view, run, draft, update }: {
             <p>请在项目中解决以下问题，再重新扫描。</p>
             <ul className={s.notes}>{scan.errors.map((message, i) => <li key={i}>{message}</li>)}</ul>
           </div>}
-          <FileList scan={scan} draft={draft} update={update} />
+          <FileList scan={scan} draft={draft} update={update}
+            reveal={desktop ? index => run('reveal-file', { scanId: scan.id, index }) : undefined} />
         </section>
         <section>
           <h2>版本与来源</h2>

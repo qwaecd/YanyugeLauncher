@@ -37,6 +37,12 @@ export function Button({ kind = 'primary', children, ...props }: ButtonProps) {
   </button>
 }
 
+export function RevealButton({ path, onClick }: { path: string; onClick: () => void }) {
+  return <Button kind="link" aria-label={`打开所在文件夹并选中 ${path}`} onClick={onClick}>
+    <Icon name="folder" />打开所在文件夹
+  </Button>
+}
+
 export function Status({ tone, children }: { tone: 'ok' | 'fail' | 'wait' | 'active'; children: ReactNode }) {
   return <span className={s.status + ' ' + s[tone]}>
     <span aria-hidden="true">{tone === 'ok' && <Tick />}</span>{children}
@@ -265,6 +271,8 @@ export function Buttons({ children }: { children: ReactNode }) {
 const stages: Record<string, string> = {
   sync: '核对团队版本与本地文件', 'sync-detail': '核对配置差异', 'apply-sync': '校验并同步项目',
   'restore-sync': '恢复工作文件', 'cancel-sync': '返回项目',
+  'reveal-mod': '在文件管理器中定位本地文件',
+  'reveal-file': '在文件管理器中定位本地文件',
   'choose-project': '请在本机窗口选择项目配置', 'choose-archive': '请在本机窗口选择交接包',
   'choose-instance': '选择并核验组包实例', 'bind-instance': '绑定实例并检查团队版本', 'unbind-instance': '恢复项目原输入',
   import: '解密并校验交接包', open: '读取配置和发布记录', home: '返回项目选择', scan: '检查游戏文件',
@@ -291,7 +299,7 @@ export function Busy({ task, cancelPicker }: { task: Task; cancelPicker: () => P
     }
   }
   if (task.canCancel) return <Modal title={stages[task.phase]} close={cancel}>
-    <p>请查看系统任务栏中的文件窗口。找不到窗口时可以取消选择，原来的文件和位置会保留。</p>
+    <p>请在弹出的系统窗口中选择。若窗口未出现在前台，可从任务栏切换到该窗口。取消后会保留原来的文件和位置。</p>
     {failed && <p role="alert">取消未完成。请关闭系统文件窗口或重试。</p>}
     <Buttons><Button kind="secondary" autoFocus disabled={cancelling} onClick={cancel}>取消选择</Button></Buttons>
   </Modal>

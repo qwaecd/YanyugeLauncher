@@ -28,6 +28,7 @@ export interface Project {
 }
 
 export interface Entry {
+  canReveal?: boolean
   omitted?: boolean
   path: string
   status: 'candidate' | 'excluded' | 'blocked'
@@ -40,6 +41,7 @@ export interface Entry {
 
 export interface Scan {
   id: string
+  reveal?: { index: number; message: string }
   files: Entry[]
   warnings: string[]
   errors: string[]
@@ -156,6 +158,21 @@ export interface SyncPlan extends SyncStatus {
 
 export type Page = 'home' | 'review' | 'sync' | 'built' | 'preview' | 'result'
 
+export interface ModConflict {
+  modIds: string[]
+  overlap: boolean
+  local: string[]
+  remote: string[]
+  base: string[]
+}
+
+interface OperationError {
+  code: string
+  message: string
+  modConflicts?: ModConflict[]
+  revealMessage?: string
+}
+
 export interface View {
   page: Page
   desktop: boolean
@@ -179,8 +196,8 @@ export interface View {
   status?: Status
   result?: Result
   verified?: number
-  error?: { code: string; message: string }
-  releaseError?: { code: string; message: string }
+  error?: OperationError
+  releaseError?: OperationError
 }
 
 export interface Task {
@@ -193,6 +210,6 @@ export interface Task {
 
 export type Action = 'choose-project' | 'choose-archive' | 'home' | 'open' | 'import' | 'folder' | 'scan' | 'review' | 'built'
   | 'choose-instance' | 'bind-instance' | 'unbind-instance'
-  | 'sync' | 'sync-detail' | 'apply-sync' | 'cancel-sync' | 'restore-sync'
+  | 'sync' | 'sync-detail' | 'apply-sync' | 'cancel-sync' | 'restore-sync' | 'reveal-mod' | 'reveal-file'
   | 'choose-output' | 'build' | 'candidate' | 'preview' | 'publish' | 'status' | 'verify' | 'stop'
 export type Run = (action: Action, fields?: Record<string, unknown>) => Promise<void>

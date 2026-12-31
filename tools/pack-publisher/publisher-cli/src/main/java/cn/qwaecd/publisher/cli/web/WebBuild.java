@@ -24,12 +24,15 @@ import java.util.UUID;
 final class WebBuild {
     /// 浏览器只能按索引选择本次文件。
     private @Nullable ScanResult scanned;
+    /// 与原始整表索引配对，防止重扫后相同序号指向其他文件。
+    private @Nullable String scanId;
     /// 打包前核对输出是否已被其他进程替换。
     private @Nullable String outputDigest;
 
     /// 项目更换或重新扫描后废弃旧的索引。
     void reset() {
         scanned = null;
+        scanId = null;
         outputDigest = null;
     }
 
@@ -57,6 +60,29 @@ final class WebBuild {
         WebDesktop.openInput(source(file, project).request().root());
     }
 
+    /// 只接受当前扫描的编号和整表索引。定位不触发重扫，也不提交打包选择。
+    void reveal(Path file, WebProject project, JsonObject request, JsonObject view) throws WebProblem {
+        @Nullable var value = request.get("index");
+        if (scanned == null || request.size() != 2 || !WebProblem.text(request, "scanId").equals(scanId)
+                || value == null || !value.toString().matches("0|[1-9][0-9]{0,8}"))
+            throw WebProblem.invalid();
+        int index = value.getAsInt();
+        if (index >= scanned.files().size())
+            throw WebProblem.invalid();
+        var entry = scanned.files().get(index);
+        if (!project.canReveal(entry))
+            throw WebProblem.invalid();
+        var input = source(file, project).request();
+        @Nullable String message = WebDesktop.reveal(input, entry.path(), entry.reason().equals("EXCLUDED"));
+        view.remove("reveal");
+        if (message != null) {
+            var feedback = new JsonObject();
+            feedback.addProperty("index", index);
+            feedback.addProperty("message", message);
+            view.add("reveal", feedback);
+        }
+    }
+
     /// 以本次扫描前核对过的产物为准。
     boolean hasOutput() {
         return outputDigest != null;
@@ -71,7 +97,8 @@ final class WebBuild {
         scanned = result;
         var json = new Gson();
         var data = new JsonObject();
-        data.addProperty("id", UUID.randomUUID().toString());
+        scanId = UUID.randomUUID().toString();
+        data.addProperty("id", scanId);
         data.add("files", project.entries(result));
         data.add("warnings", json.toJsonTree(result.warnings().stream().map(ScanReport::message).toList()));
         data.add("errors", json.toJsonTree(result.errors().stream().map(ScanReport::message).toList()));

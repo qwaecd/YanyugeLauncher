@@ -5,6 +5,8 @@
 - `VersionTest.readOnlyModesNeverWrite` 用记录写入次数的本地后端核对验证、差异、状态、预演及拒绝确认，不产生上传、发布事务或历史。随后执行正式发布并断言确有写入。`VersionTest.transaction` 覆盖续传和元数据提交次序。
 - `LocalPublicationTest.signatureEnvironmentIsScanOnly` 记录签名路径变量查询，核对未注册动作、只读命令及预演。`ScanCliTest` 覆盖工作锁与日志轮转。`ConfigurationCliTest`、`NetworkCliTest` 和 `CosConfigurationTest` 分别覆盖配置、网络参数及连接脱敏。
 - `WebServerTest.confirmationAndRecovery` 检查只读操作、切换目标、锁冲突及远端变化后的确认失效。`ProjectSyncTest` 和 `PackScannerTest` 覆盖缺失目录、敏感路径、设置变更和冲突编号。
+- `SyncPlanTest` 覆盖模组重复来源、拆分、路径复用与诊断脱敏。`WebServerTest.syncModConflict` 在生成计划后加入重复 JAR，检查独立 JAR 返回的路径、失效计划、无桌面定位和移走副本后的重新比较。`revealOnlyCurrentConflict` 验证拒绝网页路径、越界编号与项目变化。`sync.test.mjs` 验证各类处理建议。
+- `WebServerTest.revealScanFile` 核对扫描列表定位使用当前扫描编号与原始索引，覆盖配置、模组、已排除文件、目录、受保护路径、文件移动和重扫失效。网页手测在第二页取消勾选、定位、按 ID 搜索再定位，检查文件目标和选择状态。
 - `HandoffMaterialTest` 验证公钥不匹配时不交付私钥，正确交接后可在接收端签名。`HandoffCliTest` 检查交接包导入导出，`PublisherTest` 保留编码和独立 JAR 验收。`CosIntegrationTest` 保留 `cos` 标签，仅在单独启用时执行。
 
 ## 测试实例协作组包

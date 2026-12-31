@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Button, Buttons, Icon, Modal, Status } from './controls'
-import type { Project, Run, View } from './model'
+import { Button, Buttons, Icon, Modal, RevealButton, Status } from './controls'
+import type { ModConflict, Project, Run, View } from './model'
+import { modConflictAdvice } from './sync'
 import s from './app.module.css'
 
 export function BrandScene() {
@@ -29,13 +30,36 @@ export function Warnings({ items }: { items: string[] }) {
   </Disclosure>
 }
 
+function ModConflictDetails({ conflict, group, run }: { conflict: ModConflict; group: number; run?: Run }) {
+  const { source, advice } = modConflictAdvice(conflict)
+  return <div className={s.modConflict}>
+    <strong>Mod ID <bdi>{conflict.modIds.join('、')}</bdi></strong>
+    <span>{source}</span>
+    <dl className={s.data}>
+      {(['local', 'remote', 'base'] as const).map(side => conflict[side].length > 0 &&
+        <Fragment key={side}>
+          <dt>{{ local: '本地文件', remote: '团队版本', base: '共同版本' }[side]}</dt>
+          <dd>{conflict[side].map((path, index) => <div key={path} className={s.conflictFile}>
+            <code dir="auto">{path}</code>
+            {side === 'local' && run && <RevealButton path={path}
+              onClick={() => run('reveal-mod', { id: `${group}:${index}` })} />}
+          </div>)}</dd>
+        </Fragment>)}
+    </dl>
+    <p>{advice}</p>
+  </div>
+}
+
 export function ErrorMessage({ view, run }: { view: View; run: Run }) {
   const error = view.error ?? (view.page !== 'sync' && view.releaseError)
   if (!error) return null
   return <section role="alert" tabIndex={-1} className={s.error}>
-    <Status tone="fail">{view.error ? '操作未完成' : '上次发布检查未通过'}</Status> <code>{error.code}</code>
+    <Status tone="fail">{error.modConflicts ? '模组同步冲突' : view.error ? '操作未完成' : '上次发布检查未通过'}</Status> <code>{error.code}</code>
     <p>{error.message}</p>
-    {view.project && ['SYNC_REQUIRED', 'REVISION_CONFLICT', 'SYNC_CHANGED', 'SYNC_RECOVERY'].includes(error.code) &&
+    {error.modConflicts?.map((conflict, index) => <ModConflictDetails key={index} group={index}
+      conflict={conflict} run={view.desktop ? run : undefined} />)}
+    {error.revealMessage && <p>{error.revealMessage}</p>}
+    {view.project && ['SYNC_REQUIRED', 'REVISION_CONFLICT', 'SYNC_CHANGED', 'SYNC_RECOVERY', 'SYNC_MOD_CONFLICT'].includes(error.code) &&
       <Button kind="link" onClick={() => run('sync')}>检查项目更新</Button>}
     {view.page !== 'result' && ['PROJECT_CHANGED', 'OUTPUT_CHANGED'].includes(error.code) &&
       <Button kind="link" onClick={() => run('open')}>重新打开项目</Button>}

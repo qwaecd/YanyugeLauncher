@@ -1,12 +1,14 @@
 package cn.qwaecd.publisher.cli.web;
 
 import cn.qwaecd.publisher.core.scan.ScanPaths;
+import cn.qwaecd.publisher.core.scan.ScanRequest;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.JDialog;
 import javax.swing.JFileChooser;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 import javax.swing.UIManager;
 import javax.swing.UnsupportedLookAndFeelException;
 import javax.swing.filechooser.FileNameExtensionFilter;
@@ -91,6 +93,33 @@ final class WebDesktop {
             return path;
         }
 
+        /// 浏览器与选择器分属两个进程。弹出时短暂置顶，显示后只请求一次焦点，随后允许正常切换窗口。
+        private void present(JDialog dialog) {
+            var release = new Timer(1200, event -> dialog.setAlwaysOnTop(false));
+            release.setRepeats(false);
+            if (dialog.isAlwaysOnTopSupported()) {
+                try {
+                    dialog.setAlwaysOnTop(true);
+                    release.start();
+                } catch (SecurityException ignored) {
+                    // 桌面禁止置顶时仍以普通对话框打开。
+                }
+            }
+            try {
+                // 模态窗口在 setVisible 期间处理事件，不能等它返回后再请求前台。
+                SwingUtilities.invokeLater(() -> {
+                    if (answer.isDone() || !dialog.isShowing())
+                        return;
+                    dialog.toFront();
+                    if (!dialog.isFocused())
+                        dialog.requestFocus();
+                });
+                dialog.setVisible(true);
+            } finally {
+                release.stop();
+            }
+        }
+
         /// 使用无父窗口的系统外观对话框，避免默认共享隐藏窗口使用户无法从任务栏找回选择器。
         private void show(Path current, boolean destination, boolean archive, boolean instance) {
             if (answer.isDone())
@@ -125,7 +154,7 @@ final class WebDesktop {
                 dialog.pack();
                 dialog.setLocationRelativeTo(null);
                 if (!answer.isDone())
-                    dialog.setVisible(true);
+                    present(dialog);
                 answer.complete(null);
             } catch (RuntimeException | AWTError failure) {
                 answer.completeExceptionally(failure);
@@ -137,7 +166,44 @@ final class WebDesktop {
         }
     }
 
-    /// 仅打开当前项目已声明且通过普通目录检查的游戏输入目录。
+    /// 仅定位服务端已记录的条目。重新检查所有祖先与文件类型，返回可在原列表显示的提示。
+    static @Nullable String reveal(ScanRequest input, String relative, boolean excluded) {
+        Path target = input.root().resolve(relative);
+        try {
+            boolean allowed = excluded ? ScanPaths.inScope(input, relative) : ScanPaths.writable(input, relative);
+            if (!allowed || !ScanPaths.check(target).isRegularFile())
+                throw new IOException("INVALID_FILE");
+        } catch (IOException | SecurityException e) {
+            return "文件已移走或无法访问，请重新检查文件列表。";
+        }
+        try {
+            return reveal(target) ? null : "已打开所在文件夹，当前桌面不支持自动选中文件。";
+        } catch (IOException | UnsupportedOperationException | IllegalArgumentException | SecurityException e) {
+            return "无法打开系统文件管理器，请按本地路径查找文件。";
+        }
+    }
+
+    /// 在系统文件管理器中选中已核对的本地文件。只支持打开父目录时返回 false，绝不运行文件。
+    private static boolean reveal(Path file) throws IOException {
+        if (!available())
+            throw new IOException("NO_DESKTOP");
+        if (File.separatorChar == '\\') {
+            // Windows 的 JDK 17 不提供 BROWSE_FILE_DIR。将路径作为独立参数交给系统资源管理器。
+            @Nullable String windows = System.getenv("SystemRoot");
+            if (windows == null || !Path.of(windows).isAbsolute())
+                throw new IOException("NO_EXPLORER");
+            new ProcessBuilder(Path.of(windows, "explorer.exe").toString(), "/select,", file.toString()).start();
+            return true;
+        }
+        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE_FILE_DIR)) {
+            Desktop.getDesktop().browseFileDirectory(file.toFile());
+            return true;
+        }
+        openInput(java.util.Objects.requireNonNull(file.getParent()));
+        return false;
+    }
+
+    /// 仅打开已核对的游戏输入目录或本地文件的父目录。
     static void openInput(Path root) throws IOException {
         if (!available() || !ScanPaths.check(root).isDirectory() || !Desktop.isDesktopSupported()
                 || !Desktop.getDesktop().isSupported(Desktop.Action.OPEN))

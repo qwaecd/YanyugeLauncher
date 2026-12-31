@@ -24,12 +24,16 @@
 .tree section + section { margin-top: 8px; }
 .row {
   padding: 8px 12px 8px 46px;
+  flex-wrap: wrap;
+  row-gap: 2px;
   justify-content: space-between;
   border-bottom: 1px solid var(--line);
 }
 .row:hover { background: var(--input); }
 .row > :first-child { flex: 1; min-width: 0; }
-.row > :last-child { flex: none; }
+.row > :nth-child(2) { flex: none; }
+.row > button { flex: none; font-size: .875rem; }
+.row .feedback { flex-basis: 100%; color: var(--secondary); }
 .row .path { display: block; color: var(--ink); overflow-wrap: anywhere; }
 .path small, .changes small { display: block; margin-top: 3px; font-size: .875rem; font-weight: 400; }
 .empty { text-align: center; color: var(--muted); padding: 32px 0; }
@@ -81,6 +85,8 @@
 .changes td[data-change=未变化] { color: var(--muted); }
 
 @container (max-width: 540px) {
+  .row:has(> button) > :first-child { flex-basis: 100%; }
+  .row > button { margin-left: auto; }
   .empty { padding: 24px 0; }
   :is(.changes, .uploads) thead { position: absolute; clip-path: inset(100%); width: 1px; height: 1px; overflow: hidden; }
   .changes, .uploads, :is(.changes, .uploads) tbody { display: block; }

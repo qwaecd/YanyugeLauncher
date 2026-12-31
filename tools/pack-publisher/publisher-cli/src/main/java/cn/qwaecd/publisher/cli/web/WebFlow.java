@@ -3,6 +3,7 @@ package cn.qwaecd.publisher.cli.web;
 import cn.qwaecd.publisher.cli.project.HandoffCommand;
 import cn.qwaecd.publisher.cli.project.InstanceBinding;
 import cn.qwaecd.publisher.cli.project.ReleaseTarget;
+import cn.qwaecd.publisher.cli.project.ScanInputs;
 import cn.qwaecd.publisher.cli.project.SyncRequest;
 import cn.qwaecd.publisher.core.AuthoringInstance;
 import cn.qwaecd.publisher.core.RemoteFailure;
@@ -14,6 +15,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.Unmodifiable;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -50,6 +52,8 @@ final class WebFlow {
     private final @Nullable Path instanceDirectory;
     /// 仅允许绑定本次从授权目录中发现的实例。网页只收到随机编号。
     private final Map<String, Path> instances = new HashMap<>();
+    /// 本次冲突中可定位的本地文件，按组号和组内序号索引。网页不能提供路径。
+    private final Map<String, String> conflictFiles = new HashMap<>();
     /// 已打开的目标名。切换目标时重新加载全部与其相关的状态。
     private @Nullable String selected;
     /// 用于识别页面打开后发生的配置变化，存储凭据已由校验器分离。
@@ -135,7 +139,10 @@ final class WebFlow {
         model.remove("plan");
         if (page.equals("preview"))
             page("built");
-        model.remove("error");
+        if (!action.equals("reveal-mod") && !(action.equals("reveal-file") && !conflictFiles.isEmpty())) {
+            model.remove("error");
+            conflictFiles.clear();
+        }
         model.remove("notice");
         if (!action.equals("bind-instance")) {
             instances.clear();
@@ -160,6 +167,12 @@ final class WebFlow {
                 }
                 case "scan" -> scan(current(), progress);
                 case "folder" -> build.folder(file, current());
+                case "reveal-mod" -> revealMod(request);
+                case "reveal-file" -> {
+                    if (!page.equals("review") || !build.ready())
+                        throw WebProblem.invalid();
+                    build.reveal(file, current(), request, model.getAsJsonObject("scan"));
+                }
                 case "build" -> {
                     var project = current();
                     var warnings = new ArrayList<String>();
@@ -205,6 +218,19 @@ final class WebFlow {
                 model.add("releaseError", model.get("error"));
             request.asMap().clear();
         }
+    }
+
+    /// 保留原冲突列表，便于成员逐个核对文件。定位前重读绑定、项目配置和扫描边界。
+    private void revealMod(JsonObject request) throws IOException, GeneralSecurityException {
+        @Nullable String relative = conflictFiles.get(WebProblem.text(request, "id"));
+        if (relative == null || request.size() != 1)
+            throw WebProblem.invalid();
+        var input = new ScanInputs(file, current().config).request();
+        var error = model.getAsJsonObject("error");
+        error.remove("revealMessage");
+        @Nullable String message = WebDesktop.reveal(input, relative, false);
+        if (message != null)
+            error.addProperty("revealMessage", message);
     }
 
     /// 只投影同步服务返回的安全字段。令牌与备份由会话单独校验。
@@ -302,6 +328,19 @@ final class WebFlow {
         String code = Objects.requireNonNull(conflict.getMessage());
         if (code.startsWith("SYNC_")) {
             error(code, SyncRequest.message(conflict));
+            if (!conflict.modConflicts().isEmpty()) {
+                model.getAsJsonObject("error").add("modConflicts", JSON.toJsonTree(conflict.modConflicts()));
+                for (int group = 0; group < conflict.modConflicts().size(); group++) {
+                    @Unmodifiable List<String> local = conflict.modConflicts().get(group).local();
+                    for (int index = 0; index < local.size(); index++)
+                        conflictFiles.put(group + ":" + index, local.get(index));
+                }
+                // 确认或查看配置时也会重新比较。失效的计划不能继续提交。
+                sync.cancel();
+                model.remove("sync");
+                if (page.equals("sync"))
+                    page("review");
+            }
             return;
         }
         error(code, switch (code) {
@@ -315,6 +354,7 @@ final class WebFlow {
 
     /// 错误靠近当前操作显示，失败的预演不能遗留可提交按钮。
     private void error(String code, String message) {
+        conflictFiles.clear();
         model.add("error", JSON.toJsonTree(Map.of("code", code, "message", message)));
     }
 

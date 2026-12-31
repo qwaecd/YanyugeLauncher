@@ -38,7 +38,7 @@ public record SyncRequest(boolean summary, @Nullable String plan, @Unmodifiable 
             case "SYNC_INSTANCE_BUSY" -> "实例正在游玩、更新或同步。请先关闭游戏，等待其他操作完成后再试。";
             case "SYNC_INSTANCE_LOADER" -> "加载器版本有变化。请先另存修改，在启动器退出组包模式并完成更新，再开启组包模式并重新同步。";
             case "SYNC_CONFLICT" -> "还有分歧没有处理。请逐项选择保留本地或采用团队版本。";
-            case "SYNC_MOD_CONFLICT" -> "同一模组有多份文件，无法判断要更新哪一份。请检查扫描中的重复模组，先将多余版本另存到项目外。";
+            case "SYNC_MOD_CONFLICT" -> "无法确定模组文件的对应关系，已停止同步。请核对本地、团队和共同版本中的模组 ID 与路径。";
             case "SYNC_MOD_METADATA" -> "本机识别的模组与团队记录不一致。请与发布人核对模组目录设置和工具版本，再检查更新。";
             case "SYNC_VOLUME" -> "无法在输入目录与备份之间安全移动文件。请将项目和输入目录放在同一个支持原子移动的磁盘分区。";
             case "SYNC_CHANGED" -> "文件、目标或团队版本已变动。请重新检查更新，再核对要保留的版本。";

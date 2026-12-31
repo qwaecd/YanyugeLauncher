@@ -61,6 +61,8 @@
 
 小型配置对比按需读取并复核摘要，只适用于 `config/` 或 `defaultconfigs/` 中双方都存在且不超过 64 KiB 的自托管 TOML、JSON 配置冲突。只显示能识别的部分开关和数值，如 `enabled`、`limit`。不回传文件原文、任意键值、注释、下载地址或解析错误。选择始终应用整份文件。复杂冲突先请对应成员核对，必要时在本地编辑后重新检查。
 
+无法唯一对应模组时仍以 `SYNC_MOD_CONFLICT` 停止。WebUI 的 `error.modConflicts` 按组返回 `modIds`、本地 `local`、团队 `remote`、共同版本 `base` 的可分发相对路径。普通重复按各侧路径数定位。若同一路径被不同身份占用、同一文件对应多个改名目标或多个文件归到同一目标，`overlap` 为 true，页面提示核对模组拆分与合并。若在确认或查看配置时重新比较遇到此冲突，页面撤销旧计划，重新检查后再选择。CLI 错误码和退出码不变。
+
 实际采用的设置由[本机快照](../../../../tools/pack-publisher/publisher-cli/src/main/java/cn/qwaecd/publisher/cli/project/ProjectSettings.java)和已验签历史在内存中恢复。文件安装方式、模组必需状态和同摘要的模组来源可沿用上次发布选择。`--refresh`、`--no-external`、强制本地规则和后续显式配置变更仍有效。原始配置文件不改写，`config show` 展示配置本身。导出交接时沿用生效的文件选择。网页未打包的勾选与版本草稿不会被当成签名记录。
 
 本机编辑 `mods`、`rules` 或来源策略时，各组独立按整组设置重新生效。请核对该组影响的全部文件。采用团队文件时，即使本机已有相同字节，模组身份也要匹配签名清单。若出现 `SYNC_MOD_METADATA`，请核对两台机器的 `mods.directories` 和工具版本。

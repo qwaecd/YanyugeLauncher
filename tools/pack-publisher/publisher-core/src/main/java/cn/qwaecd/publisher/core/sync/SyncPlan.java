@@ -5,6 +5,7 @@ import cn.qwaecd.publisher.core.scan.ScanResult;
 import cn.qwaecd.publisher.core.snapshot.ManifestDiff;
 import cn.qwaecd.publisher.core.snapshot.SignedManifest;
 import cn.qwaecd.publisher.core.snapshot.VersionConflict;
+import cn.qwaecd.publisher.core.snapshot.VersionConflict.ModConflict;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -141,31 +142,83 @@ record SyncPlan(@Nullable SignedManifest base, SignedManifest remote, String tok
                     owners.computeIfAbsent(id, ignored -> new TreeSet<>()).add(path);
         });
         var aliases = new HashMap<String, String>();
-        for (var paths : owners.values()) {
+        var conflicts = new ArrayList<ModConflict>();
+        var overlaps = new TreeSet<String>();
+        var groups = new HashMap<String, Set<String>>();
+        for (var owner : owners.entrySet()) {
+            var paths = owner.getValue();
             if (paths.size() < 2)
                 continue;
             // 有重复 ID 且两边路径不同，无法推断哪些文件是一组。相同的旧重复文件仍按路径处理。
-            if (List.of(prior, local, team).stream().anyMatch(side -> paths.stream().filter(side::containsKey).count() > 1)) {
-                if (paths.stream().anyMatch(path -> local.containsKey(path) != team.containsKey(path)))
-                    throw new VersionConflict("SYNC_MOD_CONFLICT");
+            if (ambiguous(paths, prior, local, team)) {
+                if (paths.stream().anyMatch(path -> local.containsKey(path) != team.containsKey(path))) {
+                    String id = owner.getKey();
+                    // 同名路径也可能已被其他模组或普通文件占用，不能据此建议用户移走文件。
+                    boolean overlap = paths.stream().anyMatch(path -> !declares(prior.get(path), id)
+                            || !declares(team.get(path), id) || !declares(local.get(path), id));
+                    conflicts.add(conflict(List.of(id), overlap, paths, prior, local, team));
+                }
                 continue;
             }
             String representative = paths.iterator().next();
+            groups.computeIfAbsent(representative, ignored -> new TreeSet<>()).addAll(paths);
             for (String path : paths) {
                 @Nullable String known = aliases.putIfAbsent(path, representative);
-                if (known != null && !known.equals(representative))
-                    throw new VersionConflict("SYNC_MOD_CONFLICT");
+                if (known != null && !known.equals(representative)) {
+                    overlaps.add(known);
+                    overlaps.add(representative);
+                }
             }
         }
+        // 多 ID 的 JAR 拆分或合并时，各 ID 单独看都能对齐，合并索引后才会撞到同一路径。
+        groups.forEach((key, paths) -> {
+            if (ambiguous(paths, prior, local, team))
+                overlaps.add(key);
+        });
+        if (!overlaps.isEmpty()) {
+            var related = new TreeSet<String>();
+            overlaps.forEach(key -> related.addAll(groups.get(key)));
+            @Unmodifiable List<String> ids = owners.entrySet().stream()
+                    .filter(entry -> entry.getValue().size() > 1 && overlaps.contains(entry.getValue().iterator().next()))
+                    .map(Map.Entry::getKey).toList();
+            conflicts.add(conflict(ids, true, related, prior, local, team));
+        }
+        if (!conflicts.isEmpty())
+            throw new VersionConflict(conflicts);
         return Map.copyOf(aliases);
     }
 
+    /// 任一版本有多个文件占用同一组候选路径时无法按改名处理。
+    private static boolean ambiguous(Set<String> paths, Map<String, JsonObject> prior,
+                                     Map<String, ScanResult.Entry> local, Map<String, JsonObject> team) {
+        return List.of(prior, local, team).stream().anyMatch(side -> paths.stream().filter(side::containsKey).count() > 1);
+    }
+
+    /// 只有已占用且未声明此 ID 的路径才算身份交叉。
+    private static boolean declares(@Nullable JsonObject file, String id) {
+        return file == null || file.has("modIds") && file.getAsJsonArray("modIds").asList().stream()
+                .anyMatch(value -> id.equals(value.getAsString()));
+    }
+
+    /// 缺失路径不参与本地身份核对。
+    private static boolean declares(ScanResult.@Nullable Entry file, String id) {
+        return file == null || file.modIds() != null && file.modIds().contains(id);
+    }
+
+    /// 仅保留发生冲突的实际相对路径，按原始版本分别展示。
+    private static ModConflict conflict(@Unmodifiable List<String> ids, boolean overlap, Set<String> paths,
+                                        Map<String, JsonObject> prior, Map<String, ScanResult.Entry> local,
+                                        Map<String, JsonObject> team) {
+        return new ModConflict(ids, overlap, paths.stream().filter(local::containsKey).toList(),
+                paths.stream().filter(team::containsKey).toList(), paths.stream().filter(prior::containsKey).toList());
+    }
+
     /// 只替换比较用的索引，实际读写始终使用原始相对路径。
-    private static <T> Map<String, T> align(Map<String, T> files, Map<String, String> aliases) throws VersionConflict {
+    private static <T> Map<String, T> align(Map<String, T> files, Map<String, String> aliases) {
         var result = new TreeMap<String, T>();
         for (var entry : files.entrySet())
             if (result.put(aliases.getOrDefault(entry.getKey(), entry.getKey()), entry.getValue()) != null)
-                throw new VersionConflict("SYNC_MOD_CONFLICT");
+                throw new IllegalStateException("Ambiguous mod alignment");
         return result;
     }
 

@@ -114,6 +114,15 @@ final class WebProject {
         return history;
     }
 
+    /// 排除规则也可能命中整个目录。受保护、敏感、缺失或无法安全读取的条目不提供定位入口。
+    boolean canReveal(ScanResult.Entry entry) {
+        return entry.status().equals("candidate") || switch (entry.reason()) {
+            case "DISABLED", "MOD_POLICY_CONFLICT" -> true;
+            case "EXCLUDED" -> Files.isRegularFile(input.resolve(entry.path()), NOFOLLOW_LINKS);
+            default -> false;
+        };
+    }
+
     /// 只将选择文件需要的字段传到浏览器，输入摘要和后续扫描新增的内部字段留在服务端。
     JsonArray entries(ScanResult result) {
         var files = new JsonArray();
@@ -121,6 +130,8 @@ final class WebProject {
             var row = new JsonObject();
             row.addProperty("path", entry.path());
             row.addProperty("status", entry.status());
+            if (canReveal(entry))
+                row.addProperty("canReveal", true);
             if (connections.settings.omitted(entry.path()))
                 row.addProperty("omitted", true);
             row.addProperty("reason", entry.reason());
