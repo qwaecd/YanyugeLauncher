@@ -25,6 +25,7 @@ a2c98af57d21f90dd189b17fd5373f1908b5433b
 | `ui/instances/Instances.java` | 两处「更新整合包」共用 `updateInstance`，上游直接打开导入向导，没有按订阅分流的扩展点。仅在此处交给 PackManualUpdate 识别，保留原向导回调 | 复核实例列表与详情传入的仓库和 ID、正式版订阅、组包只读、取消及其他 Provider 的原向导 | 上游提供按实例接管手动更新的异步扩展点 |
 | `ui/instances/ModListPage.java` | 上游没有按实例过滤 Mod 操作的扩展点。在 FX 线程捕获只读订阅设置快照，交给扫描线程加载 PackModAccess，行标签、开关、导入、批量操作、更新检查和还原菜单共用权限。开关外层接收禁用时的悬停事件并提示原因。开发构建切换组包模式后使旧扫描失效并刷新当前实例 | 复核工作区公钥与实例绑定、模式切换、行复用、开关提示与整行警告、异步刷新、禁用和备份后缀、全量及选中项更新、新增操作入口和其他 Provider 回归 | 上游提供统一的 Mod 权限和标签扩展点，覆盖单项和批量入口 |
 | `game/LauncherHelper.java` | Provider 补全受完整性开关控制，启动注入器无法跟踪进程。PackStartup 负责恢复、首装免复查、检查及进程锁交接。换版后原对象仍持有旧清单，启动前接收相同 ID 的新实例和设置 | 复核当次启动的加载器、账号、设置继承、脚本导出、任务取消、进程创建和启动器先退出，确认继续只启动一次 | 上游提供可替换实例快照的启动前异步拦截及进程创建、失败回调 |
+| `game/LauncherHelper.java` | 在已有进程交接点把本次是否立即退出传给 PackStartup。只有此处知道覆盖后的实际退出方式，Windows 订阅实例据此选择窗口维护方式 | [复测游戏窗口](server-pack/testing.md#windows-游戏窗口)，核对 CLOSE 退出顺序、隐藏时调度器关闭、测试启动强制 KEEP、普通实例及脚本隔离 | 上游的进程创建回调同时提供实际退出方式，或支持按实例设置游戏标题和图标 |
 | `ui/instances/InstallerListPage.java` | 上游没有按订阅限制组件编辑的权限接口。委托 PackComponentAccess 控制组件行、删除及离线安装，防止绕过清单换版 | 复测切换实例、拖放/选择安装器、删除、OptiFine 和普通实例 | 上游支持在显示、移除和本地安装前按实例检查组件权限 |
 | `ui/download/UpdateInstallerWizardProvider.java` | 向导可一次提交多项组件操作，打开后订阅状态可能变化。提交前针对当前实例逐项复核并显示拒绝原因 | 复测附加组件、已打开向导和事务期间只读限制 | 上游所有手工安装路径支持提交前权限回调 |
 | `game/HMCLGameRepository.java` | 桌面端没有可配置的回收站进度开关。在现有 `moveToTrash` 扩展点委托 WindowsTrash 静默回收实例目录 | [复测安装失败清理、更新回滚及手动删除](development.md#windows-实例回收)，保留原生接口不可用时的上游路径 | 上游或 JDK 已支持静默回收 |

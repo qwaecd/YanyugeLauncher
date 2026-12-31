@@ -24,6 +24,9 @@ public final class PackStartup {
     /// Set by the P4 handoff only.
     private boolean justInstalled;
 
+    /// Captured only after server pack admission, including unchecked and read-only launches.
+    private @Nullable String windowTitle;
+
     /// The installer already checked the signed publication and all payloads.
     public void installed() {
         justInstalled = true;
@@ -31,6 +34,7 @@ public final class PackStartup {
 
     /// Only a real launch enters this flow. Do not check when exporting a script.
     public void begin(HMCLGameInstance instance, GameSettings.Effective settings, Consumer<HMCLGameInstance> launch) {
+        windowTitle = null;
         boolean enabled = PackCheck.enabled(settings, justInstalled);
         justInstalled = false;
         route(instance, instance.isModpack(), launch, () -> inspect(instance, enabled, launch));
@@ -90,6 +94,7 @@ public final class PackStartup {
         }
         if (result == PackCheck.Result.LAUNCH) {
             try {
+                windowTitle = check.instance().getId().toString();
                 launch.run();
             } catch (RuntimeException | Error failure) {
                 game.release();
@@ -145,8 +150,10 @@ public final class PackStartup {
     }
 
     /// Run immediately after spawn, before the launcher can close or the next task can be cancelled.
-    public void started(Process process) {
+    public void started(Process process, boolean closing) {
         game.started(process.toHandle());
+        if (windowTitle != null)
+            PackWindow.start(process.toHandle(), windowTitle, closing);
     }
 
     /// Release admission when no process was started.

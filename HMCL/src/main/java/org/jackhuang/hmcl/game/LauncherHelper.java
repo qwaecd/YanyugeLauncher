@@ -329,7 +329,7 @@ public final class LauncherHelper {
                     if (scriptFile == null) {
                         return Task.supplyAsync(() -> {
                             ManagedProcess process = launcher.launch();
-                            packStartup.started(process.getProcess());
+                            packStartup.started(process.getProcess(), launcherVisibility == LauncherVisibility.CLOSE);
                             return process;
                         });
                     } else {

@@ -4,6 +4,12 @@
 
 ## 当前验收范围与复测入口
 
+### Windows 游戏窗口
+
+- 运行 `.\gradlew.bat :HMCL:test :HMCL:makeExecutables checkstyle checkTranslations --offline --continue`，构建和检查通过。HMCL 测试 631 项通过，12 项跳过。`PackWindowTest` 三项均通过，覆盖进程隔离、隐藏窗口和弹窗过滤、句柄易主、按需恢复与图标尺寸选择。
+- 在 Windows 11 使用开发版 EXE 和独立 LWJGL 3.3.3 进程，分别验证守护线程与立即关闭模式的辅助进程。重设中文标题和大小图标、销毁并重建窗口后，读回的标题与实例名一致，两个图标句柄恢复。另在临时目录运行 Minecraft 1.21.1 原版演示模式，调用同一辅助进程入口，验证标题替换和图标重设后的恢复。
+- 待在完整 NeoForge 订阅实例中从首页启动，切换世界、进服并对照普通实例，目视检查标题栏及 Alt+Tab。切换到启动后立即关闭，再确认游戏退出后辅助进程结束。上述独立进程实测未经过账号和订阅启动界面。
+
 ### 启动、订阅与下载边界
 
 - `PackRoutingTest.interruptedPublisherBlocksStartup` 走实际启动分流，验证无订阅、只有组包中断标记时两种检查设置都不会调用启动回调，同时覆盖普通实例和更新恢复分流。`PackBuildTest` 隔离构建身份，确认只有开发版识别组包同步标记。`PackSettingsTest` 使用公开测试向量。这三组测试都无需监听本机端口。
