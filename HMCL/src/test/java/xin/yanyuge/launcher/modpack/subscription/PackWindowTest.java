@@ -20,27 +20,25 @@ class PackWindowTest {
     /// The name may contain spaces, non-ASCII characters and a prefix of the old caption.
     private static final String TITLE = "烟雨阁 测试";
 
-    /// Skip another game, a hidden helper and an owned popup. Only repair changed values.
+    /// Repair only the caption and its small icon, even when the game replaces both icons.
     @Test
     void maintainsGameWindow() {
         var windows = new Desktop();
         var watcher = new PackWindow(windows, ProcessHandle.current(), TITLE);
         Pointer small = Pointer.createConstant(16);
-        Pointer large = Pointer.createConstant(32);
-        watcher.refresh(small, large);
+        watcher.refresh(small);
         assertEquals(TITLE, windows.title);
         assertEquals(small, windows.small);
-        assertEquals(large, windows.large);
-        assertEquals(3, windows.writes);
+        assertEquals(2, windows.writes);
 
-        watcher.refresh(small, large);
-        assertEquals(3, windows.writes);
+        watcher.refresh(small);
+        assertEquals(2, windows.writes);
         windows.title = "Minecraft - Multiplayer";
-        windows.large = null;
-        watcher.refresh(small, large);
+        windows.small = Pointer.createConstant(17);
+        watcher.refresh(small);
         assertEquals(TITLE, windows.title);
-        assertEquals(large, windows.large);
-        assertEquals(5, windows.writes);
+        assertEquals(small, windows.small);
+        assertEquals(4, windows.writes);
     }
 
     /// Recheck ownership between reading the caption and sending any message.
@@ -48,7 +46,7 @@ class PackWindowTest {
     void recycledHandle() {
         var windows = new Desktop();
         windows.reuse = true;
-        new PackWindow(windows, ProcessHandle.current(), TITLE).refresh(Pointer.createConstant(1), null);
+        new PackWindow(windows, ProcessHandle.current(), TITLE).refresh(Pointer.createConstant(1));
         assertEquals(0, windows.writes);
     }
 
@@ -69,8 +67,6 @@ class PackWindowTest {
         private String title = TITLE + " - loading";
         /// Current small icon.
         private @Nullable Pointer small;
-        /// Current large icon.
-        private @Nullable Pointer large;
         /// Number of changes sent to the game.
         private int writes;
         /// Simulate reassignment of the handle during a refresh.
@@ -123,18 +119,17 @@ class PackWindowTest {
             assertEquals(4, Pointer.nativeValue(window));
             assertNotEquals(0, owner);
             assertTrue(timeout > 0 && timeout < 1000);
+            assertNull(kind, "Never query or replace the game's large icon");
             if (message == 127) {
-                Objects.requireNonNull(result).setValue(kind == null ? small : large);
+                Objects.requireNonNull(result).setValue(small);
             } else {
                 writes++;
                 if (message == 12)
                     title = Objects.requireNonNull(value).getWideString(0);
                 else if (message != 128)
                     fail("Unexpected window message");
-                else if (kind == null)
-                    small = value;
                 else
-                    large = value;
+                    small = value;
             }
             return Pointer.createConstant(1);
         }

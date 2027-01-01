@@ -10,7 +10,7 @@ a2c98af57d21f90dd189b17fd5373f1908b5433b
 | --- | --- | --- | --- |
 | [AGENTS.md](../../AGENTS.md) | 在原有 Java 规则前增加下游维护约束和[设计适配规范](ui-design.md)入口 | 对照上游新增要求，保留原规则适用范围和界面修改边界 | 团队改用等效的统一入口 |
 | `.gitignore` | 忽略根目录个人测试文件 | 仅匹配 `/temp/` | 上游提供同等规则 |
-| `HMCL/build.gradle.kts` | 版本、签名、外壳图标及产物路径。资源任务从仓库根目录复制完整 LICENSE 到 yanyuge，避免第三方同名资源冲突 | 核对图标组、内嵌外壳、许可文本、标签和签名 | 上游提供等价发行配置 |
+| `HMCL/build.gradle.kts` | 版本、签名、图标及产物路径。窗口、EXE 和 Linux 包从团队 PNG 生成图标。资源任务从仓库根目录复制完整 LICENSE 到 yanyuge，避免第三方同名资源冲突 | 核对图标组、内嵌外壳、窗口 PNG、DEB/RPM 的 256 像素图标、许可文本、标签和签名 | 上游提供等价发行配置 |
 | `.github/workflows/gradle.yml` | 安装 Node.js 并调整产物名称和上传路径 | 核对图标依赖和无签名测试产物 | 上游支持同等构建环境与命名 |
 | `Metadata.java` | 名称、应用标识、稳定版清单及更新日志地址 | 核对共享目录、品牌、下载地址及 stable.html 拼接规则 | 支持外部品牌配置 |
 | `ui/Controllers.java`、`ui/FXUtils.java`、`ui/main/MainPage.java` | 标题状态、自绘标题栏和窗口图标 | 复测验签、标题栏和任务栏图标 | 有等效品牌入口 |

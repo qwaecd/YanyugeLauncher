@@ -2,7 +2,7 @@
 
 [测试实例协作组包](../../../tools/pack-publisher/QUICKSTART.md#使用测试实例组包)已接入开发构建和发布工具。详见[实例入口](installation.md#开发构建联调)与[同步边界](publisher/sync.md#测试组包实例)。
 
-Windows 上启动烟雨阁订阅实例时，[游戏窗口](update.md#windows-游戏窗口)默认显示实例名和启动器图标。[验证记录](testing.md#windows-游戏窗口)包含原版游戏窗口实测和待验证范围。
+Windows 上启动烟雨阁订阅实例时，[游戏标题栏](update.md#windows-游戏窗口)默认显示实例名和烟雨阁小图标，保留游戏的大图标。[验证记录](testing.md#windows-游戏窗口)列出实测和待验证范围。
 
 **P10 加载器换版已实现** · [自动化测试和 NeoForge 往返换版通过](testing.md#p10-加载器换版验收)，换版后的游戏启动和进服待验证。
 

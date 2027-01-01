@@ -41,7 +41,7 @@ class DistributionTest {
         }
     }
 
-    /// Checks that the stage replaces its icons and shares them with the title bar and About page.
+    /// Checks the shared launcher icons, including the transparent corners and opaque white inlay.
     @Test
     void launcherIcons() throws Exception {
         assumeTrue(JavaFXLauncher.isStarted());
@@ -50,6 +50,13 @@ class DistributionTest {
             stage.getIcons().add(new WritableImage(1, 1));
             FXUtils.setIcon(stage);
             assertEquals(LauncherIcon.windowIcons(), stage.getIcons());
+            for (var icon : stage.getIcons()) {
+                int size = (int) icon.getWidth();
+                var pixels = icon.getPixelReader();
+                assertEquals(0, pixels.getArgb(0, 0) >>> 24);
+                assertEquals(0xFFFFFFFF, pixels.getArgb(size / 4, size / 2));
+                assertEquals(0xFFE43B21, pixels.getArgb(7 * size / 8, size / 2));
+            }
 
             var title = LauncherIcon.titleView();
             assertTrue(stage.getIcons().contains(title.getImage()));

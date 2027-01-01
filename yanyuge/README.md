@@ -2,8 +2,8 @@
 
 编辑 [distribution.properties](distribution.properties) 管理程序名、仓库、应用标识及开发版本。
 同步 HMCL 时将 upstreamCommit 与[基准清单](../docs/yanyuge/upstream-changes.md)一并更新。
-应用图标的[原始 SVG](../HMCL/src/main/resources/yanyuge/yanyuge-mark.svg)复制自 `yanyuge-web/public/brand/black/yanyuge-mark.svg`。
-[图标工具](tools/windows-branding/README.md)在打包前替换 Windows 外壳图标。源文件未注明单独许可，对外分发前按[合规清单](../docs/yanyuge/licensing.md)核对授权。
+启动器使用项目维护者提供的 [yanyuge.png](../HMCL/src/main/resources/yanyuge/yanyuge.png) 作为正式图标原稿。[图标工具](tools/windows-branding/README.md)在构建时生成窗口、Windows EXE 和 Linux 安装包的图标。
+发布工具继续使用[团队 SVG](../HMCL/src/main/resources/yanyuge/yanyuge-mark.svg)，复制自 `yanyuge-web/public/brand/black/yanyuge-mark.svg`。源文件未注明单独许可，对外分发前按[合规清单](../docs/yanyuge/licensing.md)核对授权。
 
 首页和标题栏使用同一官网仓库的本地资源，随包放在 [yanyuge](../HMCL/src/main/resources/yanyuge/) 下，无需访问官网。
 原文件未标注单独的分发许可，发行前一并核对。
@@ -25,8 +25,8 @@
 .\gradlew.bat :HMCL:makeExecutables
 ```
 
-在 `HMCL/build/libs` 查找 JAR、EXE、SH 及校验文件。默认版本为 `0.3.2-dev.<短提交>`，
-CI 使用 `0.3.2-ci.<短提交>`。工作区改动不会改变提交号。两者都不签名，不自动升级。
+在 `HMCL/build/libs` 查找 JAR、EXE、SH 及校验文件。默认版本为 `0.3.3-dev.<短提交>`，
+CI 使用 `0.3.3-ci.<短提交>`。工作区改动不会改变提交号。两者都不签名，不自动升级。
 保留上游微软、离线、外置账号入口。微软登录需自有 `MICROSOFT_AUTH_ID`。
 该 ID 与 `CURSEFORGE_API_KEY` 会打包到客户端，使用前确认分发权限。
 

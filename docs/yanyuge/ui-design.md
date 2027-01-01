@@ -68,7 +68,8 @@
 ## Windows 游戏窗口
 
 烟雨阁订阅实例的游戏窗口属于品牌层。标题与首页显示的实例名一致，不附加版本号或服务器名。
-标题栏和 Alt+Tab 共用启动器 EXE 的方形徽标，由 `LauncherIcon.Resources` 根据系统图标尺寸选择 PNG。
+游戏标题栏小图标与启动器 EXE 共用[正式 PNG 原稿](../../HMCL/src/main/resources/yanyuge/yanyuge.png)，由 `LauncherIcon.Resources` 根据系统尺寸选择缩略图。
+保留游戏设置的大图标，供任务栏和 Alt+Tab 使用。任务栏最终显示由 Windows 决定。
 不改实例列表图标、玩家外观设置或游戏文件。适用范围和退出行为见[启动流程](server-pack/update.md#windows-游戏窗口)。
 
 ## 合入与同步验收

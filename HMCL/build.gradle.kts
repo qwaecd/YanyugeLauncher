@@ -12,7 +12,10 @@ import org.jackhuang.hmcl.gradle.utils.ArtifactUtils.resolveArtifactFile
 import org.jackhuang.hmcl.gradle.utils.ArtifactUtils.attachSignature
 import org.jackhuang.hmcl.gradle.utils.ArtifactUtils.createChecksum
 import org.jackhuang.hmcl.gradle.utils.PropertiesUtils
+import java.awt.Image
+import java.awt.image.BufferedImage
 import java.util.zip.ZipFile
+import javax.imageio.ImageIO
 
 plugins {
     alias(libs.plugins.shadow)
@@ -258,12 +261,32 @@ val installBrandingTools = tasks.register<Exec>("installBrandingTools") {
 
 val generateYanyugeIcon = tasks.register<Exec>("generateYanyugeIcon") {
     dependsOn(installBrandingTools)
-    val svg = layout.projectDirectory.file("src/main/resources/yanyuge/yanyuge-mark.svg")
+    val artwork = layout.projectDirectory.file("src/main/resources/yanyuge/yanyuge.png")
+    val sizes = listOf(16, 20, 24, 32, 40, 48, 64, 96, 128, 256)
     val script = brandingTools.file("generate-icon.mjs")
-    inputs.files(svg, script, brandingTools.file("package-lock.json"))
+    inputs.files(artwork, script, brandingTools.file("package-lock.json"))
+    inputs.property("sizes", sizes)
     outputs.file(windowsIcon)
     outputs.dir(windowIcons)
-    commandLine("node", script.asFile, svg.asFile, windowsIcon.get().asFile, windowIcons.get().asFile)
+    doFirst {
+        val source = requireNotNull(ImageIO.read(artwork.asFile)) { "Invalid launcher PNG" }
+        require(source.width == source.height && source.width >= sizes.last()) { "Expected square launcher artwork of at least 256 px" }
+        val icons = windowIcons.get().asFile
+        icons.mkdirs()
+        // Average the original pixels at every size to preserve the white inlay and transparent edges.
+        for (size in sizes) {
+            val icon = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
+            val graphics = icon.createGraphics()
+            try {
+                graphics.drawImage(source.getScaledInstance(size, size, Image.SCALE_AREA_AVERAGING), 0, 0, null)
+            } finally {
+                graphics.dispose()
+            }
+            ImageIO.write(icon, "png", icons.resolve("$size.png"))
+        }
+    }
+    commandLine("node", script.asFile, windowsIcon.get().asFile, windowIcons.get().asFile)
+    args(sizes)
 }
 
 val brandWindowsLauncher = tasks.register<Exec>("brandWindowsLauncher") {
@@ -279,6 +302,7 @@ tasks.processResources {
     // Keep the distribution license separate from dependencies' META-INF/LICENSE entries.
     from(rootProject.layout.projectDirectory.file("LICENSE")) { into("yanyuge") }
     dependsOn(brandWindowsLauncher)
+    exclude("yanyuge/yanyuge.png")
     from(windowIcons) { into("yanyuge/icons") }
     dependsOn(upsideDownTranslate)
     dependsOn(createLocaleNamesResourceBundle)
@@ -345,7 +369,7 @@ val makeDeb = tasks.register("makeDeb", CreateDeb::class) {
     releaseType.set(debChannel)
     launcherClassName.set("org.jackhuang.hmcl.Launcher")
     appShFile.set(layout.file(jarProvider.map { resolveArtifactFile(it, "sh") }))
-    iconFile.set(layout.projectDirectory.file("image/hmcl.png"))
+    iconFile.set(windowIcons.map { it.file("256.png") })
     outputFile.set(layout.file(debProvider))
 
     doLast {
@@ -370,7 +394,7 @@ val makeRpm = tasks.register("makeRpm", CreateRpm::class) {
     launcherClassName.set("org.jackhuang.hmcl.Launcher")
     buildTimestamp.set(rpmBuildTimestamp)
     appShFile.set(layout.file(jarProvider.map { resolveArtifactFile(it, "sh") }))
-    iconFile.set(layout.projectDirectory.file("image/hmcl.png"))
+    iconFile.set(windowIcons.map { it.file("256.png") })
     outputFile.set(layout.file(rpmProvider))
 
     doLast {

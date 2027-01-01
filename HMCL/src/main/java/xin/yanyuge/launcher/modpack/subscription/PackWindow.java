@@ -24,7 +24,7 @@ import java.util.List;
 
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
-/// Maintains the caption and icons of one Windows game without changing its files or JVM.
+/// Maintains the caption and its small icon without replacing the game's large icon.
 @NotNullByDefault
 final class PackWindow {
     /// Visible top-level rendering windows used by GLFW 3 and LWJGL 2.
@@ -41,8 +41,6 @@ final class PackWindow {
     private static final int GW_OWNER = 4;
     /// Width of a caption icon.
     private static final int SM_CXSMICON = 49;
-    /// Width of a large icon.
-    private static final int SM_CXICON = 11;
     /// A single native binding for this game.
     private final User32 windows;
     /// Keep the original handle so that PID reuse cannot redirect the watcher.
@@ -102,9 +100,9 @@ final class PackWindow {
             if (windows == null)
                 return;
             var window = new PackWindow(windows, game, title);
-            try (var small = window.icon(SM_CXSMICON, 16); var large = window.icon(SM_CXICON, 32)) {
+            try (var small = window.captionIcon()) {
                 while (game.isAlive()) {
-                    window.refresh(small.handle(), large.handle());
+                    window.refresh(small.handle());
                     Thread.sleep(1000);
                 }
             }
@@ -115,11 +113,11 @@ final class PackWindow {
         }
     }
 
-    /// Decode the launcher PNG for the system icon size at the current scale.
-    private Icon icon(int metric, int fallback) {
-        int size = windows.GetSystemMetrics(metric);
+    /// Decode the launcher PNG for the caption size at the current scale.
+    private Icon captionIcon() {
+        int size = windows.GetSystemMetrics(SM_CXSMICON);
         if (size <= 0)
-            size = fallback;
+            size = 16;
         try (@Nullable InputStream stream = PackWindow.class.getResourceAsStream(LauncherIcon.Resources.path(size))) {
             if (stream != null) {
                 byte[] png = stream.readAllBytes();
@@ -132,7 +130,7 @@ final class PackWindow {
     }
 
     /// Find the game again on each pass. Never use a caption match or touch another process's window.
-    void refresh(@Nullable Pointer small, @Nullable Pointer large) {
+    void refresh(@Nullable Pointer small) {
         for (WString name : CLASSES) {
             @Nullable Pointer window = null;
             while ((window = windows.FindWindowExW(null, window, name, null)) != null) {
@@ -143,11 +141,10 @@ final class PackWindow {
                 if (!title.equals(new String(text, 0, length))) {
                     try (var caption = new Memory((title.length() + 1L) * Native.WCHAR_SIZE)) {
                         caption.setWideString(0, title);
-                        send(window, WM_SETTEXT, null, caption, null);
+                        send(window, WM_SETTEXT, caption, null);
                     }
                 }
-                updateIcon(window, null, small);
-                updateIcon(window, Pointer.createConstant(1), large);
+                updateCaptionIcon(window, small);
                 return;
             }
         }
@@ -160,19 +157,18 @@ final class PackWindow {
                 && Integer.toUnsignedLong(pid[0]) == game.pid() && game.isAlive();
     }
 
-    /// Leave matching icons alone and never destroy a handle supplied by the game.
-    private void updateIcon(Pointer window, @Nullable Pointer kind, @Nullable Pointer icon) {
+    /// A zero wParam selects ICON_SMALL. Leave ICON_BIG to the game for the taskbar and Alt+Tab.
+    private void updateCaptionIcon(Pointer window, @Nullable Pointer icon) {
         if (icon == null)
             return;
         var result = new PointerByReference();
-        if (send(window, WM_GETICON, kind, null, result) && !icon.equals(result.getValue()))
-            send(window, WM_SETICON, kind, icon, null);
+        if (send(window, WM_GETICON, null, result) && !icon.equals(result.getValue()))
+            send(window, WM_SETICON, icon, null);
     }
 
     /// A missed message can be retried on the next pass.
-    private boolean send(Pointer window, int message, @Nullable Pointer kind, @Nullable Pointer value,
-                         @Nullable PointerByReference result) {
-        return owns(window) && windows.SendMessageTimeoutW(window, message, kind, value,
+    private boolean send(Pointer window, int message, @Nullable Pointer value, @Nullable PointerByReference result) {
+        return owns(window) && windows.SendMessageTimeoutW(window, message, null, value,
                 SMTO_ABORTIFHUNG, 200, result) != null;
     }
 
@@ -209,7 +205,7 @@ final class PackWindow {
         @Nullable Pointer SendMessageTimeoutW(Pointer window, int message, @Nullable Pointer kind, @Nullable Pointer value,
                                              int flags, int timeout, @Nullable PointerByReference result);
 
-        /// Query SM_CXSMICON or SM_CXICON in pixels.
+        /// Query the caption icon width in pixels.
         int GetSystemMetrics(int metric);
 
         /// Decode one PNG resource as a private HICON.
